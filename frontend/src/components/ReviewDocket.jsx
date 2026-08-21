@@ -1,15 +1,19 @@
 import React from 'react';
 
-export default function ReviewDocket({ threshold, setThreshold }) {
+export default function ReviewDocket({ threshold, setThreshold, config }) {
   const getImplication = (val) => {
     if (val <= 0.35) {
-      return 'Broader Review Mode: Maximises ring recall (54%+), but elevates false-positive review load for analyst queue.';
+      return 'Broader Review Mode: Maximises ring recall, but elevates false-positive review load for analyst queue.';
     }
     if (val <= 0.60) {
       return 'Balanced Triage Mode: High precision (100% on synthetic baseline) with zero false-positive review waste.';
     }
     return 'High Certainty Mode: Strict evidentiary bar. Only flags densely linked communities with extreme risk signals.';
   };
+
+  const preset1 = config?.eval_thresholds?.[0] ?? 0.35;
+  const preset2 = config?.eval_thresholds?.[2] ?? 0.50;
+  const preset3 = 0.70;
 
   return (
     <div className="review-docket">
@@ -32,22 +36,22 @@ export default function ReviewDocket({ threshold, setThreshold }) {
 
       <div className="docket-presets">
         <button
-          className={`docket-preset ${threshold === 0.30 ? 'active' : ''}`}
-          onClick={() => setThreshold(0.30)}
+          className={`docket-preset ${Math.abs(threshold - preset1) < 0.01 ? 'active' : ''}`}
+          onClick={() => setThreshold(preset1)}
         >
-          0.30 Broader Review
+          {preset1.toFixed(2)} Broader Review
         </button>
         <button
-          className={`docket-preset ${threshold === 0.50 ? 'active' : ''}`}
-          onClick={() => setThreshold(0.50)}
+          className={`docket-preset ${Math.abs(threshold - preset2) < 0.01 ? 'active' : ''}`}
+          onClick={() => setThreshold(preset2)}
         >
-          0.50 Balanced Triage
+          {preset2.toFixed(2)} Balanced Triage
         </button>
         <button
-          className={`docket-preset ${threshold === 0.70 ? 'active' : ''}`}
-          onClick={() => setThreshold(0.70)}
+          className={`docket-preset ${Math.abs(threshold - preset3) < 0.01 ? 'active' : ''}`}
+          onClick={() => setThreshold(preset3)}
         >
-          0.70 High Certainty
+          {preset3.toFixed(2)} High Certainty
         </button>
       </div>
 

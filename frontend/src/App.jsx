@@ -20,11 +20,12 @@ export default function App() {
   const [graphData, setGraphData] = useState(null);
   const [fpCostData, setFpCostData] = useState([]);
   const [datasetStats, setDatasetStats] = useState(null);
+  const [config, setConfig] = useState(null);
   const [loadingClusters, setLoadingClusters] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [error, setError] = useState(null);
 
-  // Load dataset stats and FP cost table on mount with explicit error handling
+  // Load dataset stats, config, and FP cost table on mount with explicit error handling
   useEffect(() => {
     api.datasetStats()
       .then(setDatasetStats)
@@ -33,6 +34,10 @@ export default function App() {
     api.fpCost()
       .then(setFpCostData)
       .catch((err) => setError(`FP Cost API Error: ${err.message}`));
+
+    api.config()
+      .then(setConfig)
+      .catch((err) => setError(`Config API Error: ${err.message}`));
   }, []);
 
   // Fetch clusters when threshold changes
@@ -109,6 +114,7 @@ export default function App() {
                 currentMetrics={currentMetrics}
                 totalClusters={clusters.length}
                 threshold={threshold}
+                config={config}
               />
 
               <div className="workspace">
@@ -117,6 +123,7 @@ export default function App() {
                   <ReviewDocket
                     threshold={threshold}
                     setThreshold={setThreshold}
+                    config={config}
                   />
 
                   <div className="section-header">
@@ -145,11 +152,11 @@ export default function App() {
           )}
 
           {activeTab === 'metrics' && (
-            <MetricsView fpCostData={fpCostData} />
+            <MetricsView fpCostData={fpCostData} config={config} />
           )}
 
           {activeTab === 'methodology' && (
-            <MethodologyView />
+            <MethodologyView config={config} />
           )}
         </div>
       </main>

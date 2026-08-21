@@ -111,7 +111,7 @@ STAGE_RUNNERS = {
 }
 
 
-def main():
+def main(args=None):
     parser = argparse.ArgumentParser(description="ARGUS End-to-End Pipeline")
     parser.add_argument(
         "--stage",
@@ -129,17 +129,17 @@ def main():
         action="store_true",
         help="Re-run all stages even if outputs already exist.",
     )
-    args = parser.parse_args()
+    parsed_args = parser.parse_args(args)
 
-    stages_to_run = [args.stage] if args.stage else STAGE_ORDER
-    if args.skip_gnn and "gnn" in stages_to_run:
+    stages_to_run = [parsed_args.stage] if parsed_args.stage else list(STAGE_ORDER)
+    if parsed_args.skip_gnn and "gnn" in stages_to_run:
         stages_to_run.remove("gnn")
 
     log.info("ARGUS Pipeline starting. Stages: %s", stages_to_run)
     log.info("Output directory: %s", cfg.OUTPUTS_DIR)
 
     for stage in stages_to_run:
-        if _should_run(stage, args.force):
+        if _should_run(stage, parsed_args.force):
             try:
                 STAGE_RUNNERS[stage]()
             except Exception as exc:

@@ -1,6 +1,26 @@
 import React from 'react';
 
-export default function MethodologyView() {
+export default function MethodologyView({ config }) {
+  const edgeWeights = config?.edge_weights || {
+    shared_device: 1.0,
+    shared_payment: 0.9,
+    shared_ip: 0.7,
+    shared_address: 0.5,
+  };
+
+  const resolution = config?.louvain_resolution ?? 1.0;
+
+  const scorerWeights = config?.scorer_weights || {
+    density: 0.30,
+    avg_refund_rate: 0.25,
+    avg_promo_usage_rate: 0.20,
+    avg_transaction_velocity: 0.10,
+    young_account_fraction: 0.10,
+    edge_type_diversity: 0.05,
+  };
+
+  const formulaStr = `Risk(C) = ${scorerWeights.density.toFixed(2)}·Density + ${scorerWeights.avg_refund_rate.toFixed(2)}·RefundRate + ${scorerWeights.avg_promo_usage_rate.toFixed(2)}·PromoUsage + ${scorerWeights.avg_transaction_velocity.toFixed(2)}·Velocity + ${scorerWeights.young_account_fraction.toFixed(2)}·YoungAccounts + ${scorerWeights.edge_type_diversity.toFixed(2)}·EdgeDiversity`;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-6)' }}>
       <section className="intro-field">
@@ -21,10 +41,10 @@ export default function MethodologyView() {
             Edges <code>e = (u, v) ∈ E</code> are established whenever two accounts share a high-cardinality risk identifier:
           </p>
           <ul style={{ margin: '12px 0 12px 24px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
-            <li><strong>Device Fingerprint (device_id):</strong> Weight = 1.0 (High confidence)</li>
-            <li><strong>Payment Instrument (payment_id):</strong> Weight = 0.9 (High confidence)</li>
-            <li><strong>IP Address (ip_id):</strong> Weight = 0.5 (Medium confidence)</li>
-            <li><strong>Shipping/Billing Address (address_id):</strong> Weight = 0.6 (Medium confidence)</li>
+            <li><strong>Device Fingerprint (device_id):</strong> Weight = {edgeWeights.shared_device.toFixed(1)} (High confidence)</li>
+            <li><strong>Payment Instrument (payment_id):</strong> Weight = {edgeWeights.shared_payment.toFixed(1)} (High confidence)</li>
+            <li><strong>IP Address (ip_id):</strong> Weight = {edgeWeights.shared_ip.toFixed(1)} (Medium confidence)</li>
+            <li><strong>Shipping/Billing Address (address_id):</strong> Weight = {edgeWeights.shared_address.toFixed(1)} (Medium confidence)</li>
           </ul>
         </div>
       </div>
@@ -42,7 +62,7 @@ export default function MethodologyView() {
             {"Q = (1 / 2m) * ∑_ij [ A_ij - γ (k_i * k_j / 2m) ] * δ(c_i, c_j)"}
           </div>
           <p>
-            With resolution <code>γ = 1.00</code>, Louvain extracts tight clusters corresponding to potential fraud rings without merging separate rings into giant meshes.
+            With resolution <code>γ = {resolution.toFixed(2)}</code>, Louvain extracts tight clusters corresponding to potential fraud rings without merging separate rings into giant meshes.
           </p>
         </div>
       </div>
@@ -57,7 +77,7 @@ export default function MethodologyView() {
           </p>
           <div style={{ margin: '12px 0', padding: '12px', background: 'var(--paper)', borderRadius: '4px', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
             <strong>Risk Score Formula:</strong><br />
-            {"Risk(C) = 0.30·Density + 0.25·RefundRate + 0.20·PromoUsage + 0.10·Velocity + 0.10·YoungAccounts + 0.05·EdgeDiversity"}
+            {formulaStr}
           </div>
         </div>
       </div>

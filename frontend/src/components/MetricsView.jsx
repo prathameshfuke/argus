@@ -11,7 +11,7 @@ import { api } from '../api';
  *                          false_negatives, legitimate_accounts_flagged,
  *                          estimated_fp_cost_usd }
  */
-export default function MetricsView({ fpCostData }) {
+export default function MetricsView({ fpCostData, config }) {
   const [metricsError, setMetricsError] = useState(null);
   const [metricsLoading, setMetricsLoading] = useState(true);
 
@@ -38,8 +38,11 @@ export default function MetricsView({ fpCostData }) {
       (r) => Math.abs(r.threshold - targetThreshold) < 0.01
     );
 
-  const highPrecisionRow = rowAt(0.5);
-  const highRecallRow = rowAt(0.3);
+  const highPrecisionRow = rowAt(0.50) || (fpCostData && fpCostData[fpCostData.length - 1]);
+  const highRecallRow = rowAt(0.35) || rowAt(0.30) || (fpCostData && fpCostData[0]);
+
+  const iouThreshold = config?.iou_match_threshold ?? 0.50;
+  const fpCostPerAccount = config?.fp_cost_per_account_usd ?? 25.0;
 
   const formatPct = (v) => (v !== undefined ? (v * 100).toFixed(1) + '%' : '—');
   const formatCost = (v) =>
@@ -55,10 +58,10 @@ export default function MetricsView({ fpCostData }) {
         <div className="intro-eyebrow">Evaluation Harness &amp; Operational Financials</div>
         <h2 className="intro-headline">Ring-Level Precision, Recall &amp; False-Positive Cost</h2>
         <p className="intro-subtext">
-          Evaluation uses Intersection-over-Union (IoU ≥ 0.30) cluster matching against{' '}
+          Evaluation uses Intersection-over-Union (IoU ≥ {iouThreshold.toFixed(2)}) cluster matching against{' '}
           {highPrecisionRow ? highPrecisionRow.true_positives + highPrecisionRow.false_negatives : '—'}{' '}
           injected ground-truth fraud rings.
-          False-positive cost is estimated at $25 per legitimate account manually reviewed by risk analysts.
+          False-positive cost is estimated at ${fpCostPerAccount.toFixed(0)} per legitimate account manually reviewed by risk analysts.
         </p>
       </section>
 

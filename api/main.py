@@ -4,13 +4,12 @@ ARGUS FastAPI Backend
 Serves pipeline outputs as a REST API for the React frontend.
 
 Run with:
-    uvicorn api.main:app --reload --port 8000
+    uvicorn api.main:app --port 8000
 
 Security posture
 ----------------
-CORS: locked to the React dev-server origin (http://localhost:5173).
-      Change to your deployed frontend URL before going to production.
-Rate limiting: 60 requests/minute per IP on all endpoints (via slowapi).
+CORS: configured via ALLOWED_ORIGINS env var (default: localhost:5173, 127.0.0.1:5173).
+Rate limiting: configured via RATE_LIMIT_DEFAULT env var (default: 60/minute per IP).
 Authentication: Not implemented. ARGUS is a read-only, defense-only system
       (it flags and scores; it cannot block funds or modify any data). For
       this prototype scope, CORS lockdown + rate limiting is an appropriate
@@ -20,15 +19,19 @@ Authentication: Not implemented. ARGUS is a read-only, defense-only system
 
 Endpoints
 ---------
+GET /health                Dedicated platform health check
+GET /                      Service metadata & status
 GET /clusters              Ranked cluster list (query: threshold, min_size, max_size, limit)
 GET /clusters/{id}         Single cluster with full evidence
 GET /clusters/{id}/graph   Cytoscape.js elements (nodes + edges)
 GET /metrics               Precision/recall at all configured thresholds
 GET /fp-cost               False-positive cost table
 GET /dataset-stats         Summary statistics about the generated dataset
+GET /config                Display-safe system constants and hyperparameters for UI sync
 """
 
 import json
+import logging
 import sys
 from pathlib import Path
 from functools import lru_cache
@@ -40,35 +43,77 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
+from contextlib import asynccontextmanager
+
 # Allow import of config from project root
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import config as cfg
 
-# ---- Rate limiter --------------------------------------------------------- #
+# Logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("argus.api")
 
-limiter = Limiter(key_func=get_remote_address, default_limits=["60/minute"])
+# Lifespan
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Ensure baseline pipeline outputs exist on server startup.
+    If missing and AUTO_RUN_PIPELINE_ON_STARTUP is enabled,
+    generates dataset, builds graph, and runs detection automatically.
+    """
+    outputs_present = (
+        cfg.BASELINE_RESULTS_JSON.exists()
+        and cfg.METRICS_REPORT_JSON.exists()
+        and cfg.FP_COST_TABLE_CSV.exists()
+        and cfg.ACCOUNTS_CSV.exists()
+    )
+    if outputs_present:
+        logger.info("Found existing pipeline outputs in %s. Ready to serve.", cfg.OUTPUTS_DIR)
+    elif cfg.AUTO_RUN_PIPELINE_ON_STARTUP:
+        logger.info(
+            "Pipeline outputs missing in %s. Running automated startup pipeline generation...",
+            cfg.OUTPUTS_DIR,
+        )
+        try:
+            from run_pipeline import main as run_pipeline_main
+            run_pipeline_main(["--skip-gnn"])
+            logger.info("Pipeline startup generation completed successfully.")
+        except Exception as e:
+            logger.error("Failed to generate pipeline outputs on startup: %s", e, exc_info=True)
+    else:
+        logger.warning(
+            "Pipeline outputs missing in %s and AUTO_RUN_PIPELINE_ON_STARTUP is disabled.",
+            cfg.OUTPUTS_DIR,
+        )
+    yield
 
-# ---- App ------------------------------------------------------------------ #
+
+limiter = Limiter(key_func=get_remote_address, default_limits=[cfg.RATE_LIMIT_DEFAULT])
 
 app = FastAPI(
     title="ARGUS API",
     description="Collusion detection pipeline results for the ARGUS analyst workstation.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# CORS: locked to the React dev-server origin only.
-# Add your production frontend URL here when deploying.
+# CORS origin configuration
+logger.info("Configured CORS allowed origins: %s", cfg.ALLOWED_ORIGINS)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=cfg.ALLOWED_ORIGINS,
     allow_methods=["GET"],
     allow_headers=["*"],
 )
 
-# ---- Data loaders --------------------------------------------------------- #
+
+# Data loaders
 
 def _load_clusters() -> list[dict]:
     path = cfg.BASELINE_RESULTS_JSON
@@ -108,7 +153,7 @@ def _cluster_index() -> dict[int, dict]:
     return {c["community_id"]: c for c in _load_clusters()}
 
 
-# ---- Helpers -------------------------------------------------------------- #
+# Graph element and summary builders
 
 def _risk_tier(score: float) -> str:
     if score >= cfg.VIZ_HIGH_RISK_THRESHOLD:
@@ -197,10 +242,10 @@ def _build_cytoscape_elements(cluster: dict) -> list[dict]:
     return elements
 
 
-# ---- Routes --------------------------------------------------------------- #
+# Endpoints
 
 @app.get("/clusters")
-@limiter.limit("60/minute")
+@limiter.limit(cfg.RATE_LIMIT_DEFAULT)
 def get_clusters(
     request: Request,
     threshold: float = Query(0.5, ge=0.0, le=1.0, description="Minimum risk score"),
@@ -219,7 +264,7 @@ def get_clusters(
 
 
 @app.get("/clusters/{community_id}")
-@limiter.limit("60/minute")
+@limiter.limit(cfg.RATE_LIMIT_DEFAULT)
 def get_cluster_detail(request: Request, community_id: int):
     """Return full cluster detail including evidence and features."""
     idx = _cluster_index()
@@ -230,7 +275,7 @@ def get_cluster_detail(request: Request, community_id: int):
 
 
 @app.get("/clusters/{community_id}/graph")
-@limiter.limit("60/minute")
+@limiter.limit(cfg.RATE_LIMIT_DEFAULT)
 def get_cluster_graph(request: Request, community_id: int):
     """Return Cytoscape.js elements for the cluster graph specimen."""
     idx = _cluster_index()
@@ -247,14 +292,14 @@ def get_cluster_graph(request: Request, community_id: int):
 
 
 @app.get("/metrics")
-@limiter.limit("60/minute")
+@limiter.limit(cfg.RATE_LIMIT_DEFAULT)
 def get_metrics(request: Request):
     """Return ring-level precision/recall at all configured thresholds."""
     return _load_metrics()
 
 
 @app.get("/fp-cost")
-@limiter.limit("60/minute")
+@limiter.limit(cfg.RATE_LIMIT_DEFAULT)
 def get_fp_cost(request: Request):
     """Return false-positive cost table across thresholds."""
     fp = _load_fp_cost()
@@ -276,7 +321,7 @@ def get_fp_cost(request: Request):
 
 
 @app.get("/dataset-stats")
-@limiter.limit("60/minute")
+@limiter.limit(cfg.RATE_LIMIT_DEFAULT)
 def get_dataset_stats(request: Request):
     """Return summary statistics about the generated dataset."""
     import pandas as pd
@@ -315,7 +360,41 @@ def get_dataset_stats(request: Request):
     return stats
 
 
+@app.get("/config")
+@limiter.limit(cfg.RATE_LIMIT_DEFAULT)
+def get_config(request: Request):
+    """Return system configuration parameters for UI synchronization."""
+    return {
+        "iou_match_threshold": cfg.IOU_MATCH_THRESHOLD,
+        "eval_thresholds": cfg.EVAL_THRESHOLDS,
+        "fp_cost_per_account_usd": cfg.FP_COST_PER_ACCOUNT_USD,
+        "edge_weights": cfg.EDGE_WEIGHTS,
+        "louvain_resolution": cfg.LOUVAIN_RESOLUTION,
+        "scorer_weights": cfg.SCORER_WEIGHTS,
+        "min_cluster_size": cfg.MIN_CLUSTER_SIZE,
+        "viz_high_risk_threshold": cfg.VIZ_HIGH_RISK_THRESHOLD,
+        "viz_medium_risk_threshold": cfg.VIZ_MEDIUM_RISK_THRESHOLD,
+    }
+
+
+@app.get("/health")
+def health_check(request: Request):
+    """Dedicated health-check endpoint for load balancers and deployment platforms."""
+    pipeline_ready = (
+        cfg.BASELINE_RESULTS_JSON.exists()
+        and cfg.METRICS_REPORT_JSON.exists()
+        and cfg.FP_COST_TABLE_CSV.exists()
+        and cfg.ACCOUNTS_CSV.exists()
+    )
+    return {
+        "status": "healthy" if pipeline_ready else "degraded",
+        "service": "ARGUS API",
+        "version": "1.0.0",
+        "pipeline_ready": pipeline_ready,
+    }
+
+
 @app.get("/")
-@limiter.limit("60/minute")
+@limiter.limit(cfg.RATE_LIMIT_DEFAULT)
 def root(request: Request):
-    return {"service": "ARGUS API", "version": "1.0.0", "docs": "/docs"}
+    return {"service": "ARGUS API", "version": "1.0.0", "docs": "/docs", "health": "/health"}

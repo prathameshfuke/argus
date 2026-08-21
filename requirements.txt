@@ -9,6 +9,8 @@ matplotlib
 seaborn
 fastapi
 uvicorn[standard]
+slowapi
+httpx
 pytest
 
 # GNN stretch goal
