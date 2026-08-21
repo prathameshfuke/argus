@@ -362,8 +362,12 @@ def run_gnn_pipeline(
     if not _TORCH_AVAILABLE:
         raise RuntimeError(
             "Cannot run GNN pipeline: PyTorch or PyTorch Geometric not installed.\n"
-            "Install with: pip install torch torch-geometric\n"
-            "Or skip the GNN stage with: python run_pipeline.py --skip-gnn"
+            "Install with:\n"
+            "  pip install torch==2.6.0 torch-geometric==2.8.0.post1\n"
+            "Or install from the bundled GNN requirements file:\n"
+            "  pip install -r requirements-gnn.txt\n"
+            "Or skip the GNN stage entirely:\n"
+            "  python run_pipeline.py --skip-gnn"
         )
 
     from data.graph_builder import load_graph

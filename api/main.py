@@ -6,6 +6,18 @@ Serves pipeline outputs as a REST API for the React frontend.
 Run with:
     uvicorn api.main:app --reload --port 8000
 
+Security posture
+----------------
+CORS: locked to the React dev-server origin (http://localhost:5173).
+      Change to your deployed frontend URL before going to production.
+Rate limiting: 60 requests/minute per IP on all endpoints (via slowapi).
+Authentication: Not implemented. ARGUS is a read-only, defense-only system
+      (it flags and scores; it cannot block funds or modify any data). For
+      this prototype scope, CORS lockdown + rate limiting is an appropriate
+      and correctly-scoped security posture. If deployed in a multi-tenant
+      or public environment, add API key validation via a header check against
+      a secrets store — do NOT use hardcoded keys.
+
 Endpoints
 ---------
 GET /clusters              Ranked cluster list (query: threshold, min_size, max_size, limit)
@@ -21,12 +33,20 @@ import sys
 from pathlib import Path
 from functools import lru_cache
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 # Allow import of config from project root
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import config as cfg
+
+# ---- Rate limiter --------------------------------------------------------- #
+
+limiter = Limiter(key_func=get_remote_address, default_limits=["60/minute"])
 
 # ---- App ------------------------------------------------------------------ #
 
@@ -36,21 +56,26 @@ app = FastAPI(
     version="1.0.0",
 )
 
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# CORS: locked to the React dev-server origin only.
+# Add your production frontend URL here when deploying.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],   # tighten to localhost:5173 in production
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_methods=["GET"],
     allow_headers=["*"],
 )
 
-# ---- Data loaders (cached after first read) ------------------------------- #
+# ---- Data loaders --------------------------------------------------------- #
 
 def _load_clusters() -> list[dict]:
     path = cfg.BASELINE_RESULTS_JSON
     if not path.exists():
         raise HTTPException(
-            status_code=503, 
-            detail=f"Baseline cluster results not found at '{path}'. Run 'python run_pipeline.py' first."
+            status_code=503,
+            detail=f"Baseline cluster results not found at '{path}'. Run 'python run_pipeline.py' first.",
         )
     with open(path) as f:
         return json.load(f)
@@ -60,8 +85,8 @@ def _load_metrics() -> dict:
     path = cfg.METRICS_REPORT_JSON
     if not path.exists():
         raise HTTPException(
-            status_code=503, 
-            detail=f"Metrics report not found at '{path}'. Run 'python run_pipeline.py' first."
+            status_code=503,
+            detail=f"Metrics report not found at '{path}'. Run 'python run_pipeline.py' first.",
         )
     with open(path) as f:
         return json.load(f)
@@ -72,8 +97,8 @@ def _load_fp_cost() -> list[dict]:
     path = cfg.FP_COST_TABLE_CSV
     if not path.exists():
         raise HTTPException(
-            status_code=503, 
-            detail=f"FP cost table not found at '{path}'. Run 'python run_pipeline.py' first."
+            status_code=503,
+            detail=f"FP cost table not found at '{path}'. Run 'python run_pipeline.py' first.",
         )
     with open(path, newline="") as f:
         return list(csv.DictReader(f))
@@ -83,7 +108,7 @@ def _cluster_index() -> dict[int, dict]:
     return {c["community_id"]: c for c in _load_clusters()}
 
 
-# ---- Helper --------------------------------------------------------------- #
+# ---- Helpers -------------------------------------------------------------- #
 
 def _risk_tier(score: float) -> str:
     if score >= cfg.VIZ_HIGH_RISK_THRESHOLD:
@@ -96,12 +121,11 @@ def _risk_tier(score: float) -> str:
 def _cluster_summary(c: dict) -> dict:
     """Return a lean summary dict for the ranked list."""
     ev = c.get("evidence", [])
-    top_types = []
-    if ev:
-        for e in ev[:3]:
-            for t in e.get("shared_identifiers", []):
-                if t not in top_types:
-                    top_types.append(t)
+    top_types: list[str] = []
+    for e in ev[:3]:
+        for t in e.get("shared_identifiers", []):
+            if t not in top_types:
+                top_types.append(t)
     return {
         "community_id": c["community_id"],
         "size": c["size"],
@@ -117,39 +141,29 @@ def _cluster_summary(c: dict) -> dict:
 
 def _build_cytoscape_elements(cluster: dict) -> list[dict]:
     """
-    Convert a cluster's members and evidence into Cytoscape.js element format.
+    Convert cluster members and evidence into Cytoscape.js element format.
 
-    Node types
-    ----------
-    account  — circular teal node (one per member account)
-    identifier — square saffron node (one per shared identifier link)
-
-    Edge types
-    ----------
-    account_to_identifier  — dotted neutral connector
-    identifier_shared      — vermilion solid edge between two accounts via identifier
+    Node types:  account (teal circle), identifier (saffron square hub)
+    Edge types:  account_link (dotted connector from each account to shared hub)
     """
     elements: list[dict] = []
-    seen_identifiers: set[str] = set()
+    seen_hubs: set[str] = set()
 
-    # Account nodes
     for acc_id in cluster["members"]:
         elements.append({
             "data": {"id": f"acc_{acc_id}", "label": f"#{acc_id}", "type": "account"},
             "classes": "account-node",
         })
 
-    # Evidence edges → create identifier hub nodes
     for ev in cluster.get("evidence", []):
         a = ev["account_a"]
         b = ev["account_b"]
-        shared = ev.get("shared_identifiers", [])
         weight = ev.get("combined_weight", 1.0)
 
-        for ident_type in shared:
+        for ident_type in ev.get("shared_identifiers", []):
             hub_id = f"hub_{a}_{b}_{ident_type}"
-            if hub_id not in seen_identifiers:
-                seen_identifiers.add(hub_id)
+            if hub_id not in seen_hubs:
+                seen_hubs.add(hub_id)
                 elements.append({
                     "data": {
                         "id": hub_id,
@@ -159,7 +173,6 @@ def _build_cytoscape_elements(cluster: dict) -> list[dict]:
                     },
                     "classes": "identifier-node",
                 })
-                # Edges from both accounts to this hub
                 elements.append({
                     "data": {
                         "id": f"e_{a}_{hub_id}",
@@ -187,7 +200,9 @@ def _build_cytoscape_elements(cluster: dict) -> list[dict]:
 # ---- Routes --------------------------------------------------------------- #
 
 @app.get("/clusters")
+@limiter.limit("60/minute")
 def get_clusters(
+    request: Request,
     threshold: float = Query(0.5, ge=0.0, le=1.0, description="Minimum risk score"),
     min_size: int = Query(3, ge=1, description="Minimum cluster size"),
     max_size: int = Query(500, ge=1, description="Maximum cluster size"),
@@ -198,31 +213,25 @@ def get_clusters(
     filtered = [
         _cluster_summary(c)
         for c in clusters
-        if c["risk_score"] >= threshold
-        and min_size <= c["size"] <= max_size
+        if c["risk_score"] >= threshold and min_size <= c["size"] <= max_size
     ]
-    return {
-        "total": len(filtered),
-        "threshold": threshold,
-        "clusters": filtered[:limit],
-    }
+    return {"total": len(filtered), "threshold": threshold, "clusters": filtered[:limit]}
 
 
 @app.get("/clusters/{community_id}")
-def get_cluster_detail(community_id: int):
+@limiter.limit("60/minute")
+def get_cluster_detail(request: Request, community_id: int):
     """Return full cluster detail including evidence and features."""
     idx = _cluster_index()
     cluster = idx.get(community_id)
     if cluster is None:
         raise HTTPException(status_code=404, detail=f"Cluster {community_id} not found.")
-    return {
-        **cluster,
-        "risk_tier": _risk_tier(cluster["risk_score"]),
-    }
+    return {**cluster, "risk_tier": _risk_tier(cluster["risk_score"])}
 
 
 @app.get("/clusters/{community_id}/graph")
-def get_cluster_graph(community_id: int):
+@limiter.limit("60/minute")
+def get_cluster_graph(request: Request, community_id: int):
     """Return Cytoscape.js elements for the cluster graph specimen."""
     idx = _cluster_index()
     cluster = idx.get(community_id)
@@ -238,18 +247,19 @@ def get_cluster_graph(community_id: int):
 
 
 @app.get("/metrics")
-def get_metrics():
+@limiter.limit("60/minute")
+def get_metrics(request: Request):
     """Return ring-level precision/recall at all configured thresholds."""
     return _load_metrics()
 
 
 @app.get("/fp-cost")
-def get_fp_cost():
+@limiter.limit("60/minute")
+def get_fp_cost(request: Request):
     """Return false-positive cost table across thresholds."""
     fp = _load_fp_cost()
-    result = []
-    for row in fp:
-        result.append({
+    return [
+        {
             "threshold": float(row["threshold"]),
             "flagged_clusters": int(row["flagged_clusters"]),
             "precision": float(row["precision"]),
@@ -260,38 +270,44 @@ def get_fp_cost():
             "false_negatives": int(row["false_negatives"]),
             "legitimate_accounts_flagged": int(row["legitimate_accounts_flagged"]),
             "estimated_fp_cost_usd": float(row["estimated_fp_cost_usd"]),
-        })
-    return result
+        }
+        for row in fp
+    ]
 
 
 @app.get("/dataset-stats")
-def get_dataset_stats():
+@limiter.limit("60/minute")
+def get_dataset_stats(request: Request):
     """Return summary statistics about the generated dataset."""
     import pandas as pd
-    stats: dict = {}
+
     if not cfg.ACCOUNTS_CSV.exists():
-        raise HTTPException(status_code=503, detail=f"Dataset file '{cfg.ACCOUNTS_CSV}' not found. Run pipeline first.")
-    
+        raise HTTPException(
+            status_code=503,
+            detail=f"Dataset file '{cfg.ACCOUNTS_CSV}' not found. Run pipeline first.",
+        )
+
     acc = pd.read_csv(cfg.ACCOUNTS_CSV)
-    stats["total_accounts"] = len(acc)
-    stats["fraud_ring_accounts"] = int(acc["is_fraud_ring"].sum())
-    stats["fraud_ring_pct"] = round(acc["is_fraud_ring"].mean() * 100, 2)
+    stats: dict = {
+        "total_accounts": len(acc),
+        "fraud_ring_accounts": int(acc["is_fraud_ring"].sum()),
+        "fraud_ring_pct": round(acc["is_fraud_ring"].mean() * 100, 2),
+    }
 
     if cfg.RING_LABELS_CSV.exists():
         labels = pd.read_csv(cfg.RING_LABELS_CSV)
         stats["total_rings"] = int(labels["ring_id"].nunique())
-    
-    if cfg.TRANSACTIONS_CSV.exists():
-        with open(cfg.TRANSACTIONS_CSV) as f:
-            stats["total_transactions"] = sum(1 for _ in f) - 1
-    else:
-        stats["total_transactions"] = 0
 
-    if cfg.EDGES_RAW_CSV.exists():
-        with open(cfg.EDGES_RAW_CSV) as f:
-            stats["total_edges"] = sum(1 for _ in f) - 1
-    else:
-        stats["total_edges"] = 0
+    stats["total_transactions"] = (
+        sum(1 for _ in open(cfg.TRANSACTIONS_CSV)) - 1
+        if cfg.TRANSACTIONS_CSV.exists()
+        else 0
+    )
+    stats["total_edges"] = (
+        sum(1 for _ in open(cfg.EDGES_RAW_CSV)) - 1
+        if cfg.EDGES_RAW_CSV.exists()
+        else 0
+    )
 
     clusters = _load_clusters()
     stats["total_communities"] = len(clusters)
@@ -300,5 +316,6 @@ def get_dataset_stats():
 
 
 @app.get("/")
-def root():
+@limiter.limit("60/minute")
+def root(request: Request):
     return {"service": "ARGUS API", "version": "1.0.0", "docs": "/docs"}

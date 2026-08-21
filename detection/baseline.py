@@ -5,13 +5,23 @@ Runs Louvain community detection on the shared-identifier graph, extracts
 per-community risk features, and scores each community with a configurable
 weighted-sum scorer.
 
+Two-pass strategy (when cfg.RUN_RESIDUAL_REDETECTION is True)
+-------------------------------------------------------------
+Pass 1: Run Louvain on the full non-isolated subgraph.
+Pass 2: Remove all communities from Pass 1 that contain ≥ MIN_CLUSTER_SIZE
+        members, then re-run Louvain on the remaining residual graph.
+        Some fraud rings are absorbed into large noisy communities in Pass 1
+        because Louvain is greedy and maximises global modularity. The
+        residual pass exposes them as distinct communities.
+
 Output
 ------
 baseline_results.json — list of community dicts, sorted by risk_score desc:
     {
         community_id, members, size, risk_score,
         features: {...},
-        evidence: [list of shared-identifier edge descriptions]
+        evidence: [list of shared-identifier edge descriptions],
+        detected_in_pass: 1 | 2   (which Louvain pass found this community)
     }
 """
 
@@ -20,7 +30,7 @@ import logging
 import sys
 from pathlib import Path
 
-import community as community_louvain  # python-louvain
+import community as community_louvain
 import networkx as nx
 import numpy as np
 import pandas as pd
@@ -145,6 +155,65 @@ def _extract_evidence(members: list[int], G: nx.Graph) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Single Louvain Pass
+# ---------------------------------------------------------------------------
+
+def _louvain_pass(
+    subG: nx.Graph,
+    resolution: float,
+    min_cluster_size: int,
+    pass_number: int,
+    G_full: nx.Graph,
+) -> list[dict]:
+    """
+    Run one Louvain pass on *subG* and return scored community results.
+    *G_full* is used for feature extraction (so node attributes are available).
+    """
+    partition = community_louvain.best_partition(
+        subG,
+        weight="weight",
+        resolution=resolution,
+        random_state=cfg.LOUVAIN_SEED,
+    )
+
+    community_map: dict[int, list[int]] = {}
+    for account_id, comm_id in partition.items():
+        community_map.setdefault(comm_id, []).append(account_id)
+
+    log.info("Pass %d: Louvain found %d raw communities.", pass_number, len(community_map))
+
+    results: list[dict] = []
+    skipped_small = 0
+
+    for comm_id, members in community_map.items():
+        if len(members) < min_cluster_size:
+            skipped_small += 1
+            continue
+
+        features = _compute_community_features(comm_id, members, G_full)
+        score = _score_community(features)
+        evidence = _extract_evidence(members, G_full)
+
+        results.append(
+            {
+                "community_id": comm_id,
+                "members": sorted(members),
+                "size": len(members),
+                "risk_score": score,
+                "features": features,
+                "evidence": evidence[:20],
+                "detected_in_pass": pass_number,
+            }
+        )
+
+    log.info(
+        "Pass %d: scored %d communities (skipped %d with size < %d).",
+        pass_number, len(results), skipped_small, min_cluster_size,
+    )
+    return results
+
+
+# ---------------------------------------------------------------------------
 # Main Detection Pipeline
 # ---------------------------------------------------------------------------
 
@@ -154,22 +223,19 @@ def run_baseline(
     min_cluster_size: int = cfg.MIN_CLUSTER_SIZE,
 ) -> list[dict]:
     """
-    Full Louvain baseline pipeline.
+    Full Louvain baseline pipeline with optional residual re-detection.
 
-    Strategy
-    --------
-    1. Load graph
-    2. Extract the non-isolated subgraph (accounts with at least 1 edge)
-    3. Run Louvain community detection on the subgraph
-    4. Filter communities smaller than *min_cluster_size*
-    5. Extract features and score each community
-    6. Sort by risk_score descending
-    7. Write results to *output_path*
-
-    Working on the non-isolated subgraph is critical: with 50K accounts and
-    only ~1.2% fraud, the vast majority of accounts are singletons (zero shared
-    identifiers). Including them in Louvain causes the algorithm to lump huge
-    numbers of legitimate accounts together, diluting the fraud signal.
+    Strategy (two-pass when cfg.RUN_RESIDUAL_REDETECTION is True)
+    ---------------------------------------------------------------
+    1. Load graph and extract the non-isolated subgraph
+    2. Run Louvain (Pass 1) on the subgraph
+    3. Filter communities smaller than *min_cluster_size*
+    4. If residual re-detection is enabled:
+       a. Remove all Pass-1 community members from the subgraph
+       b. Run Louvain (Pass 2) on the remaining residual graph
+       c. Merge Pass-1 and Pass-2 results (de-duplicated by member sets)
+    5. Score all communities, sort by risk_score descending
+    6. Write results to *output_path*
 
     Returns
     -------
@@ -195,56 +261,68 @@ def run_baseline(
     )
 
     log.info(
-        "Running Louvain community detection (resolution=%.2f) ...",
+        "Running Louvain Pass 1 (resolution=%.2f, IDF=%s) ...",
         cfg.LOUVAIN_RESOLUTION,
-    )
-    partition = community_louvain.best_partition(
-        subG,
-        weight="weight",
-        resolution=cfg.LOUVAIN_RESOLUTION,
-        random_state=cfg.LOUVAIN_SEED,
+        G.graph.get("idf_weighting", False),
     )
 
-    # Invert partition: community_id → list of member account IDs
-    community_map: dict[int, list[int]] = {}
-    for account_id, comm_id in partition.items():
-        community_map.setdefault(comm_id, []).append(account_id)
+    pass1_results = _louvain_pass(subG, cfg.LOUVAIN_RESOLUTION, min_cluster_size, 1, G)
 
-    log.info("Detected %d raw communities.", len(community_map))
+    results = list(pass1_results)
 
-    # --- Filter, score, and build results ---
-    results: list[dict] = []
-    skipped_small = 0
+    # --- Residual Re-Detection Pass ---
+    if getattr(cfg, "RUN_RESIDUAL_REDETECTION", False):
+        log.info("Running residual re-detection (Pass 2) ...")
 
-    for comm_id, members in community_map.items():
-        if len(members) < min_cluster_size:
-            skipped_small += 1
-            continue
+        # Identify all nodes already claimed by Pass-1 communities
+        claimed_nodes: set[int] = set()
+        for c in pass1_results:
+            claimed_nodes.update(c["members"])
 
-        features = _compute_community_features(comm_id, members, G)
-        score = _score_community(features)
-        evidence = _extract_evidence(members, G)
-
-        results.append(
-            {
-                "community_id": comm_id,
-                "members": sorted(members),
-                "size": len(members),
-                "risk_score": score,
-                "features": features,
-                "evidence": evidence[:20],  # cap to top-20 links for readability
-            }
+        residual_nodes = [n for n in non_isolated_nodes if n not in claimed_nodes]
+        log.info(
+            "Residual subgraph: %d nodes (%d removed in Pass 1)",
+            len(residual_nodes),
+            len(claimed_nodes),
         )
 
-    log.info(
-        "Scored %d communities (skipped %d with size < %d).",
-        len(results),
-        skipped_small,
-        min_cluster_size,
-    )
+        if len(residual_nodes) >= min_cluster_size * 2:
+            residualG = G.subgraph(residual_nodes).copy()
+            # Only keep residual nodes that still have at least one edge
+            residual_non_isolated = [n for n, d in residualG.degree() if d > 0]
+
+            if len(residual_non_isolated) >= min_cluster_size * 2:
+                residualG_connected = residualG.subgraph(residual_non_isolated).copy()
+                log.info(
+                    "Residual non-isolated subgraph: %d nodes, %d edges",
+                    residualG_connected.number_of_nodes(),
+                    residualG_connected.number_of_edges(),
+                )
+                pass2_results = _louvain_pass(
+                    residualG_connected, cfg.LOUVAIN_RESOLUTION, min_cluster_size, 2, G
+                )
+
+                # Assign non-conflicting community IDs to Pass-2 results
+                max_id = max((c["community_id"] for c in pass1_results), default=-1)
+                for c in pass2_results:
+                    max_id += 1
+                    c["community_id"] = max_id
+
+                results.extend(pass2_results)
+                log.info(
+                    "Pass 2 added %d additional communities. Total: %d",
+                    len(pass2_results),
+                    len(results),
+                )
+            else:
+                log.info("Residual graph has too few connected nodes for Pass 2; skipping.")
+        else:
+            log.info("Too few residual nodes for Pass 2; skipping.")
 
     # Sort by risk score descending
     results.sort(key=lambda x: x["risk_score"], reverse=True)
+
+    log.info("Total scored communities: %d", len(results))
 
     # --- Save ---
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -259,7 +337,7 @@ def run_baseline(
         if cfg.VIZ_MEDIUM_RISK_THRESHOLD <= r["risk_score"] < cfg.VIZ_HIGH_RISK_THRESHOLD
     )
     log.info(
-        "Risk breakdown: %d high (≥%.2f), %d medium, %d low",
+        "Risk breakdown: %d high (>=%.2f), %d medium, %d low",
         high_risk,
         cfg.VIZ_HIGH_RISK_THRESHOLD,
         med_risk,
@@ -272,8 +350,6 @@ def run_baseline(
         )
 
     return results
-
-
 
 
 if __name__ == "__main__":

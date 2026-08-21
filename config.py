@@ -69,6 +69,12 @@ RING_PROMO_USAGE_RATE_MEAN = 0.55  # legitimate mean ≈ 0.10
 RING_VELOCITY_MULTIPLIER = 2.5     # transaction velocity vs. normal
 RING_ACCOUNT_AGE_MAX_DAYS = 90     # ring accounts tend to be newer
 
+# Probability distribution over how many identifier types a ring actively shares.
+# Index 0 = prob of sharing exactly 1 type, index 3 = prob of sharing all 4 types.
+# Weighted toward 2–3 types to model realistic partial-coordination rings.
+# Rings sharing only 1 identifier are much harder to detect (intentional).
+RING_IDENT_TYPE_PROBS = [0.15, 0.35, 0.35, 0.15]  # [1-type, 2-type, 3-type, 4-type]
+
 # ---------------------------------------------------------------------------
 # Graph Construction
 # ---------------------------------------------------------------------------
@@ -83,6 +89,19 @@ EDGE_WEIGHTS = {
 # Minimum number of shared identifiers to create an edge
 # (set to 1 to create an edge for any single shared identifier)
 MIN_SHARED_TO_EDGE = 1
+
+# Use inverse-document-frequency weighting for edges:
+# rare shared identifiers get higher weight than popular ones.
+# Set to False to revert to type-weight-only (original behaviour).
+USE_IDF_EDGE_WEIGHTS = True
+
+# ---------------------------------------------------------------------------
+# Residual Re-Detection
+# ---------------------------------------------------------------------------
+# After the first Louvain pass, remove detected communities from the graph
+# and run a second Louvain pass on the residual to catch rings that were
+# absorbed into large noisy communities in the first pass.
+RUN_RESIDUAL_REDETECTION = True
 
 # ---------------------------------------------------------------------------
 # Louvain Community Detection
@@ -112,8 +131,10 @@ MIN_CLUSTER_SIZE = 3
 # IoU threshold for matching a predicted cluster to a ground-truth ring
 IOU_MATCH_THRESHOLD = 0.5
 
-# Risk-score thresholds to evaluate at (FP cost table columns)
-EVAL_THRESHOLDS = [0.3, 0.5, 0.7]
+# Risk-score thresholds to evaluate at (FP cost table columns).
+# These are calibrated to the realistic synthetic dataset score distribution
+# where the max score is ~0.57 and only rings with 3+ shared types score above 0.46.
+EVAL_THRESHOLDS = [0.35, 0.46, 0.50]
 
 # Estimated cost of wrongly flagging one legitimate account ($)
 FP_COST_PER_ACCOUNT_USD = 25.0
@@ -163,8 +184,8 @@ VIZ_NODE_COLORS = {
     "unknown": "#9E9E9E",        # grey
 }
 
-# Risk tier thresholds
-VIZ_HIGH_RISK_THRESHOLD = 0.65
+# Risk tier thresholds (calibrated to realistic dataset score range 0–0.57)
+VIZ_HIGH_RISK_THRESHOLD = 0.48
 VIZ_MEDIUM_RISK_THRESHOLD = 0.35
 
 # Edge color by type

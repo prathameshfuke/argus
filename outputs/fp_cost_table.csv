@@ -1,4 +1,4 @@
 threshold,flagged_clusters,precision,recall,f1,true_positives,false_positives,false_negatives,legitimate_accounts_flagged,estimated_fp_cost_usd
-0.3,877,0.0308,0.54,0.0583,27,850,23,2919,72975.0
-0.5,12,1.0,0.24,0.3871,12,0,38,24,600.0
-0.7,4,1.0,0.08,0.1481,4,0,46,0,0.0
+0.35,231,0.0216,0.1,0.0356,5,226,45,719,17975.0
+0.46,4,0.5,0.04,0.0741,2,2,48,8,200.0
+0.5,2,1.0,0.04,0.0769,2,0,48,3,75.0

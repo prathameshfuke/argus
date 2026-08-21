@@ -5,15 +5,30 @@ Reads the raw shared-identifier edge list and constructs a weighted,
 multi-edge-type NetworkX graph suitable for Louvain community detection
 and PyTorch Geometric ingestion.
 
+Edge Weighting Strategy
+-----------------------
+Two modes are available (controlled by cfg.USE_IDF_EDGE_WEIGHTS):
+
+1. Type-weight only (legacy): each edge gets a fixed weight from cfg.EDGE_WEIGHTS
+   based on identifier type (device=1.0, payment=0.9, ip=0.7, address=0.5).
+
+2. IDF-weighted (default): the type weight is multiplied by an inverse-frequency
+   factor: idf = log(N / count + 1), where N = total number of accounts and
+   count = number of accounts sharing this specific identifier value.
+   This makes rare shared identifiers (shared by only 2–3 accounts) much
+   stronger signals than popular ones (shared by 50+ accounts, e.g. a
+   corporate IP or household address).
+
 Output
 ------
 graph.gpickle  — a networkx.Graph where:
   - Nodes are account IDs with feature attributes
-  - Edges carry 'edge_type' and 'weight' attributes
+  - Edges carry 'edge_types' (list) and 'weight' (float) attributes
   - Graph-level metadata includes basic statistics
 """
 
 import logging
+import math
 import pickle
 import sys
 from pathlib import Path
@@ -26,6 +41,42 @@ import config as cfg
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# IDF Weight Computation
+# ---------------------------------------------------------------------------
+
+def _compute_idf_multipliers(edges: pd.DataFrame, num_accounts: int) -> dict[tuple[str, int], float]:
+    """
+    Compute an IDF multiplier for each (edge_type, identifier_value) pair.
+
+    Formula: idf = log((num_accounts + 1) / (count + 1))
+    where count = number of accounts sharing this specific identifier value.
+
+    A shared device used by exactly 2 accounts gives idf ≈ log(25001) ≈ 10.1.
+    A shared IP used by 200 accounts gives idf ≈ log(251) ≈ 5.5.
+    Rare identifiers are weighted more strongly.
+
+    Returns dict mapping (edge_type, identifier_value) → idf float.
+    """
+    # Count distinct accounts per (edge_type, identifier_value)
+    # edges has columns: account_a, account_b, edge_type, identifier_value
+    # Each row represents one pair sharing one identifier, so count of distinct
+    # accounts = number of pairs + 1 (for the chain), approximated here by
+    # groupby size * 2 / avg_pair_size. Simpler: count rows per group as proxy.
+    counts = (
+        edges.groupby(["edge_type", "identifier_value"])
+        .size()
+        .reset_index(name="pair_count")
+    )
+    # Approximate accounts sharing = pair_count + 1 (for small groups, exact for size-2)
+    multipliers: dict[tuple[str, int], float] = {}
+    for _, row in counts.iterrows():
+        approx_accounts = int(row["pair_count"]) + 1
+        idf = math.log((num_accounts + 1) / (approx_accounts + 1))
+        multipliers[(str(row["edge_type"]), int(row["identifier_value"]))] = max(idf, 0.0)
+    return multipliers
 
 
 # ---------------------------------------------------------------------------
@@ -47,12 +98,8 @@ def build_graph(
 
     Edge attributes
     ---------------
-    edge_type  (str)  — one of: shared_device, shared_ip, shared_address, shared_payment
-    weight     (float) — from cfg.EDGE_WEIGHTS lookup
-
-    When multiple identifier types link the same pair of accounts, the edge weight
-    is **accumulated** (sum of per-type weights), making multi-identifier links
-    stronger signals.
+    edge_types  (list[str]) — all identifier types linking this pair
+    weight      (float)     — accumulated weight; IDF-scaled if cfg.USE_IDF_EDGE_WEIGHTS
 
     Parameters
     ----------
@@ -69,6 +116,14 @@ def build_graph(
 
     log.info("Loading edges from %s ...", edges_csv)
     edges = pd.read_csv(edges_csv)
+
+    # Precompute IDF multipliers if enabled
+    use_idf = getattr(cfg, "USE_IDF_EDGE_WEIGHTS", True)
+    idf_multipliers: dict[tuple[str, int], float] = {}
+    if use_idf:
+        log.info("Computing IDF edge weight multipliers ...")
+        idf_multipliers = _compute_idf_multipliers(edges, num_accounts=len(accounts))
+        log.info("IDF multipliers computed for %d (type, identifier) pairs.", len(idf_multipliers))
 
     # --- Build graph ---
     G = nx.Graph()
@@ -89,15 +144,20 @@ def build_graph(
         )
 
     # Add edges — accumulate weights for multi-identifier links
-    log.info("Adding %d raw edge records ...", len(edges))
+    log.info("Adding %d raw edge records (IDF weighting=%s) ...", len(edges), use_idf)
     for _, row in edges.iterrows():
         a = int(row["account_a"])
         b = int(row["account_b"])
         etype = str(row["edge_type"])
-        weight_increment = cfg.EDGE_WEIGHTS.get(etype, 0.5)
+        base_weight = cfg.EDGE_WEIGHTS.get(etype, 0.5)
+
+        if use_idf:
+            idf = idf_multipliers.get((etype, int(row["identifier_value"])), 1.0)
+            weight_increment = base_weight * idf
+        else:
+            weight_increment = base_weight
 
         if G.has_edge(a, b):
-            # Accumulate weight; track all edge types on this pair
             G[a][b]["weight"] += weight_increment
             existing_types = G[a][b]["edge_types"]
             if etype not in existing_types:
@@ -110,13 +170,15 @@ def build_graph(
     G.graph["num_edges"] = G.number_of_edges()
     G.graph["density"] = nx.density(G)
     G.graph["num_connected_components"] = nx.number_connected_components(G)
+    G.graph["idf_weighting"] = use_idf
 
     log.info(
-        "Graph built: %d nodes, %d edges, density=%.6f, components=%d",
+        "Graph built: %d nodes, %d edges, density=%.6f, components=%d, IDF=%s",
         G.graph["num_nodes"],
         G.graph["num_edges"],
         G.graph["density"],
         G.graph["num_connected_components"],
+        use_idf,
     )
 
     # --- Save ---

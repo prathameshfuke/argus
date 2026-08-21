@@ -2,7 +2,9 @@
 
 **Track:** AI Risk Manager — Razorpay AI Builder Internship 2026
 
-ARGUS is a graph-based collusion detection system for merchant fraud prevention. It identifies clusters of merchant accounts operating as coordinated abuse rings by building a shared-identifier graph (device fingerprint, IP address, shipping/billing address, payment instrument), running Louvain community detection, scoring each cluster with a six-feature weighted risk model, and surfacing ranked, explainable evidence dossiers for human analyst review. Individual-transaction fraud models cannot see these signals because the evidence lives in the *relationships* between accounts — ARGUS is built specifically to exploit that structure.
+ARGUS is a graph-based collusion detection system for merchant fraud prevention. It identifies clusters of merchant accounts operating as coordinated abuse rings by building a shared-identifier graph (device fingerprint, IP address, shipping/billing address, payment instrument), running Louvain community detection, scoring each cluster with a six-feature weighted risk model, and surfacing ranked, explainable evidence dossiers for human analyst review.
+
+Individual-transaction fraud models cannot see these signals because the evidence lives in the *relationships* between accounts, not any single account's features. ARGUS is built specifically to exploit that relational structure.
 
 ARGUS is a **detection and evidence system only**. It does not freeze funds, block transactions, or take automated enforcement action. Every flagged cluster requires explicit human review.
 
@@ -14,8 +16,8 @@ ARGUS is a **detection and evidence system only**. It does not freeze funds, blo
 graph TD
     subgraph Pipeline ["Pipeline (run_pipeline.py)"]
         GEN["data/generator.py<br/>Synthetic accounts + fraud ring injection<br/>accounts.csv · transactions.csv · edges_raw.csv · ring_labels.csv"]
-        GB["data/graph_builder.py<br/>Shared-identifier NetworkX graph<br/>graph.gpickle"]
-        BL["detection/baseline.py<br/>Louvain community detection + risk scorer<br/>baseline_results.json"]
+        GB["data/graph_builder.py<br/>IDF-weighted NetworkX graph<br/>graph.gpickle"]
+        BL["detection/baseline.py<br/>Two-pass Louvain community detection + risk scorer<br/>baseline_results.json"]
         EV["evaluation/metrics.py<br/>IoU ring matching · FP cost table<br/>metrics_report.json · fp_cost_table.csv"]
         GNN["detection/gnn_model.py<br/>GraphSAGE stretch goal (--skip-gnn)<br/>gnn_results.json"]
         VIZ["visualization/plot.py<br/>Pyvis HTML cluster graphs<br/>outputs/clusters/*.html"]
@@ -29,18 +31,17 @@ graph TD
     end
 
     subgraph Backend ["FastAPI Backend (api/main.py)"]
-        API["REST Endpoints<br/>/clusters · /clusters/id · /clusters/id/graph<br/>/metrics · /fp-cost · /dataset-stats"]
+        API["REST Endpoints — CORS locked, 60 req/min rate-limited<br/>/clusters · /clusters/id · /clusters/id/graph<br/>/metrics · /fp-cost · /dataset-stats"]
     end
 
     subgraph Frontend ["React Frontend (frontend/src/)"]
-        APP["App.jsx<br/>State · API fetch · error routing"]
-        RAIL["CaseRail.jsx<br/>Collapsible navigation rail"]
-        ML["MetricsLedger.jsx<br/>4 live metric cards"]
-        RC["RankedCommunities.jsx<br/>Triage list"]
-        EW["EvidenceWorkspace.jsx<br/>Dossier · score drivers · member grid"]
-        CG["ClusterGraph.jsx<br/>Cytoscape.js network specimen"]
-        MV["MetricsView.jsx<br/>FP cost table + takeaways"]
-        METH["MethodologyView.jsx<br/>Scoring formula reference"]
+        APP["App.jsx — State · API fetch · error routing"]
+        RAIL["CaseRail.jsx — Collapsible navigation rail"]
+        ML["MetricsLedger.jsx — 4 live metric cards (derived from API)"]
+        RC["RankedCommunities.jsx — Triage list"]
+        EW["EvidenceWorkspace.jsx — Dossier · score drivers · member grid"]
+        CG["ClusterGraph.jsx — Cytoscape.js network specimen"]
+        MV["MetricsView.jsx — FP cost table + live-derived takeaway cards"]
     end
 
     EV --> API
@@ -52,47 +53,6 @@ graph TD
     APP --> EW
     EW --> CG
     APP --> MV
-    APP --> METH
-```
-
----
-
-## Data Flow
-
-```mermaid
-sequenceDiagram
-    actor Analyst
-    participant React as React Frontend<br/>(localhost:5173)
-    participant API as FastAPI Backend<br/>(localhost:8000)
-    participant FS as outputs/ filesystem
-
-    Analyst->>React: Load dashboard (cold page load)
-    React->>API: GET /fp-cost
-    React->>API: GET /dataset-stats
-
-    alt Pipeline outputs exist
-        API->>FS: Read fp_cost_table.csv
-        API->>FS: Read accounts.csv, ring_labels.csv
-        FS-->>API: CSV rows
-        API-->>React: FP cost table + dataset stats
-    else Pipeline not yet run
-        API-->>React: 503 "fp_cost_table.csv not found. Run run_pipeline.py first."
-        React->>Analyst: Error banner: [API ERROR] FP Cost API Error: ...
-    end
-
-    Analyst->>React: Adjust threshold slider → 0.50
-    React->>API: GET /clusters?threshold=0.5&limit=100
-    API->>FS: Read baseline_results.json
-    FS-->>API: Community list
-    API-->>React: { total, threshold, clusters: [...] }
-    React->>Analyst: Ranked risk community list, MetricsLedger updated
-
-    Analyst->>React: Click community row #3720
-    React->>API: GET /clusters/3720
-    React->>API: GET /clusters/3720/graph
-    API->>FS: Read baseline_results.json (cached)
-    API-->>React: Full cluster detail + Cytoscape.js elements
-    React->>Analyst: Evidence dossier, topology graph, score breakdown, member grid
 ```
 
 ---
@@ -102,26 +62,18 @@ sequenceDiagram
 ### Collusion Triage Desk
 ![Collusion Triage Desk](images/triage_workstation.png)
 
-The primary analyst workstation. Threshold slider, ranked triage list, and interactive Cytoscape.js topology specimen render from live FastAPI responses with no hardcoded values.
-
 ### Collapsible Rail Mode
 ![Collapsible Sidebar](images/collapsed_workstation.png)
 
-The navigation rail collapses to a 60px icon strip, maximising canvas space for graph and dossier inspection.
+### Evaluation and False-Positive Cost
+![Evaluation and FP Cost](images/metrics_cost.png)
 
-### Evaluation & False-Positive Cost
-![Evaluation & FP Cost](images/metrics_cost.png)
-
-Precision, recall, F1 and financial manual-review cost estimates across three operating thresholds. All values are derived from the evaluation harness against ground-truth ring labels — not hardcoded.
-
-### System Architecture & Methodology
+### System Architecture and Methodology
 ![Methodology View](images/methodology.png)
-
-Scoring formula decomposition and graph modularity reference rendered in the frontend from static methodology content.
 
 ---
 
-## Setup & Installation
+## Setup and Installation
 
 ### Prerequisites
 - Python 3.11 or 3.12
@@ -152,12 +104,12 @@ npm install
 cd ..
 ```
 
-### 4. Run the pipeline (generates all outputs from scratch)
+### 4. Run the pipeline
 ```bash
 python run_pipeline.py --skip-gnn
 ```
 
-This runs five stages in sequence:
+Stages run in sequence:
 
 | Stage | Module | Output |
 |---|---|---|
@@ -167,14 +119,12 @@ This runs five stages in sequence:
 | evaluate | `evaluation/metrics.py` | `outputs/metrics_report.json`, `outputs/fp_cost_table.csv` |
 | visualize | `visualization/plot.py` | `outputs/clusters/*.html` |
 
-Use `--force` to re-run all stages even if outputs already exist. Use `--stage <name>` to run a single stage.
+Use `--force` to re-run all stages even if outputs exist. Use `--stage <name>` to run a single stage.
 
 ### 5. Start the FastAPI backend
 ```bash
 uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
-
-Interactive API docs available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
 ### 6. Start the React frontend
 ```bash
@@ -188,139 +138,38 @@ Open [http://127.0.0.1:5173](http://127.0.0.1:5173) in your browser.
 
 ## API Reference
 
-All endpoints require the pipeline to have been run first (`python run_pipeline.py --skip-gnn`). If pipeline outputs are missing, endpoints return HTTP 503 with a specific message naming the missing file.
+All endpoints require the pipeline to have been run first. Missing pipeline outputs return HTTP 503 with the specific missing file name and the command to run.
+
+### Security
+
+CORS is locked to `http://localhost:5173` and `http://127.0.0.1:5173` — not open to all origins. Rate limiting is enforced at 60 requests/minute per IP via `slowapi`. Authentication is not implemented; see the Limitations section for the explicit reasoning.
 
 ### `GET /clusters`
 
-Returns ranked community summaries filtered by risk score threshold and size.
-
-Query parameters:
-- `threshold` (float, default `0.5`) — minimum risk score
-- `min_size` (int, default `3`) — minimum accounts per cluster
-- `max_size` (int, default `500`) — maximum accounts per cluster
-- `limit` (int, default `100`) — maximum results to return
-
-Example response:
-```json
-{
-  "total": 12,
-  "threshold": 0.5,
-  "clusters": [
-    {
-      "community_id": 3720,
-      "size": 9,
-      "risk_score": 0.74,
-      "risk_tier": "high",
-      "top_edge_types": ["shared_device", "shared_ip", "shared_address"],
-      "density": 1.0,
-      "avg_refund_rate": 0.3412,
-      "avg_promo_usage_rate": 0.5231,
-      "young_account_fraction": 1.0
-    }
-  ]
-}
-```
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `threshold` | float | 0.5 | Minimum risk score |
+| `min_size` | int | 3 | Minimum cluster size |
+| `max_size` | int | 500 | Maximum cluster size |
+| `limit` | int | 100 | Max results (capped at 500) |
 
 ### `GET /clusters/{community_id}`
-
-Full cluster detail including member list, all features, and shared-identifier evidence trail (capped at top-20 links).
-
-Example response:
-```json
-{
-  "community_id": 3720,
-  "members": [1688, 3781, 4423, 5278, 5539, 11799, 17700, 19902, 41880],
-  "size": 9,
-  "risk_score": 0.74,
-  "risk_tier": "high",
-  "features": {
-    "density": 1.0,
-    "avg_refund_rate": 0.3412,
-    "avg_promo_usage_rate": 0.5231,
-    "avg_transaction_velocity": 9.812,
-    "young_account_fraction": 1.0,
-    "edge_type_diversity": 0.75,
-    "avg_order_value": 1612.34,
-    "size": 9
-  },
-  "evidence": [
-    {
-      "account_a": 1688,
-      "account_b": 3781,
-      "shared_identifiers": ["shared_device", "shared_ip"],
-      "combined_weight": 1.7
-    }
-  ]
-}
-```
+Full cluster detail with member list, features, and evidence trail (capped at top-20 links).
 
 ### `GET /clusters/{community_id}/graph`
-
 Cytoscape.js elements (nodes + edges) for the cluster network specimen.
 
-```json
-{
-  "community_id": 3720,
-  "elements": [
-    { "data": { "id": "acc_1688", "label": "#1688", "type": "account" }, "classes": "account-node" },
-    { "data": { "id": "hub_1688_3781_shared_device", "label": "DEVICE", "type": "identifier" }, "classes": "identifier-node" }
-  ],
-  "node_count": 9,
-  "edge_count": 20
-}
-```
-
 ### `GET /metrics`
-
-Ring-level precision/recall at all three configured thresholds (0.30, 0.50, 0.70).
-
-```json
-{
-  "model": "baseline",
-  "thresholds": {
-    "0.3": { "score_threshold": 0.3, "precision": 0.031, "recall": 0.54, "f1": 0.058, "true_positives": 27, "false_positives": 850, "false_negatives": 23 },
-    "0.5": { "score_threshold": 0.5, "precision": 1.0,   "recall": 0.24, "f1": 0.387, "true_positives": 12, "false_positives": 0,   "false_negatives": 38 },
-    "0.7": { "score_threshold": 0.7, "precision": 1.0,   "recall": 0.08, "f1": 0.148, "true_positives": 4,  "false_positives": 0,   "false_negatives": 46 }
-  }
-}
-```
+Ring-level precision/recall at all configured thresholds.
 
 ### `GET /fp-cost`
-
 False-positive cost table across thresholds.
 
-```json
-[
-  { "threshold": 0.3, "flagged_clusters": 877, "precision": 0.031, "recall": 0.54, "f1": 0.058, "true_positives": 27, "false_positives": 850, "false_negatives": 23, "legitimate_accounts_flagged": 2919, "estimated_fp_cost_usd": 72975.0 },
-  { "threshold": 0.5, "flagged_clusters": 12,  "precision": 1.0,   "recall": 0.24, "f1": 0.387, "true_positives": 12, "false_positives": 0,   "false_negatives": 38, "legitimate_accounts_flagged": 24,   "estimated_fp_cost_usd": 600.0 },
-  { "threshold": 0.7, "flagged_clusters": 4,   "precision": 1.0,   "recall": 0.08, "f1": 0.148, "true_positives": 4,  "false_positives": 0,   "false_negatives": 46, "legitimate_accounts_flagged": 0,    "estimated_fp_cost_usd": 0.0 }
-]
-```
-
 ### `GET /dataset-stats`
-
 Summary statistics about the generated dataset.
 
-```json
-{
-  "total_accounts": 50000,
-  "fraud_ring_accounts": 614,
-  "fraud_ring_pct": 1.23,
-  "total_rings": 50,
-  "total_transactions": 204831,
-  "total_edges": 2847,
-  "total_communities": 1240,
-  "dataset_label": "Synthetic (injected fraud rings)"
-}
-```
-
 ### `GET /`
-
-Health check.
-
-```json
-{ "service": "ARGUS API", "version": "1.0.0", "docs": "/docs" }
-```
+Health check: `{"service": "ARGUS API", "version": "1.0.0", "docs": "/docs"}`.
 
 ---
 
@@ -330,29 +179,119 @@ Health check.
 python -m pytest tests/ -v
 ```
 
-Expected output: **13 passed**.
-
-| Test class | Coverage |
-|---|---|
-| `TestGraphBuilder` | `_iou()` — identical sets, disjoint sets, partial overlap, empty sets |
-| `TestRiskScorer` | Score in valid [0,1] range; high-risk features → high score; low-risk → low score; weights sum to 1.0 |
-| `TestDataGenerator` | `_clip_rate()` bounds; `_positive()` non-negativity |
-| `TestEvaluation` | Perfect IoU match; below-threshold no-match; false positive detection |
-
-All 13 tests exercise real functions against real computations. There are no mocked return values in the test suite.
+**13 passed** (measured on Python 3.12.13). All 13 tests exercise real functions against real computations. There are no mocked return values.
 
 ---
 
-## Known Limitations
+## GNN Stretch Module
 
-### Synthetic Data Only
-All pipeline runs use `data/generator.py` to produce a synthetic dataset of 50,000 accounts with 50 injected ground-truth fraud rings. There is no live BFSI data connection. Performance numbers (100% precision at threshold 0.50, 24% recall) reflect this synthetic baseline and will not transfer directly to production data without re-tuning.
+The GraphSAGE GNN pipeline (`detection/gnn_model.py`) is an **explicitly optional stretch goal** that is not installed or run by default. It requires PyTorch and PyTorch Geometric, which are not in `requirements.txt`.
 
-### Baseline Detection Only (Louvain)
-The production-facing path uses the Louvain community detection baseline. The GraphSAGE GNN module (`detection/gnn_model.py`) is a stretch goal that requires `torch` and `torch-geometric` — neither is installed in the default environment. Running without `--skip-gnn` will exit with code 1 and a clear install instruction.
+**Current status:** The GNN model is fully implemented (2-layer GraphSAGE with time-based train/test split and class-imbalance weighting) but has not been benchmarked against the baseline on the current realistic synthetic dataset. Its performance relative to the Louvain baseline is unknown.
 
-### Recall at High Precision
-At threshold 0.50 (100% precision), recall is 24% — ARGUS catches 12 of 50 injected rings. The remaining 38 rings either did not form dense enough communities to be detected by Louvain at the current resolution, or shared too few identifiers to be reliably distinguished. Lowering the threshold to 0.30 increases recall to 54% but introduces significant false-positive cost ($72,975 in manual review overhead at $25/account).
+**To install the GNN dependencies** (versions confirmed resolvable with Python 3.12 on Windows):
+```bash
+pip install -r requirements-gnn.txt
+# or equivalently:
+pip install torch==2.6.0 torch-geometric==2.8.0.post1
+```
 
-### No Authentication or Rate Limiting
-The FastAPI backend has CORS open to all origins (`allow_origins=["*"]`). Tighten to `http://localhost:5173` before any deployment outside local development.
+**To run the GNN stage after installing dependencies:**
+```bash
+python run_pipeline.py --stage gnn
+```
+
+**Without the GNN dependencies installed,** `python run_pipeline.py --stage gnn` exits with code 1 and prints the exact install commands above. This is intentional loud-fail behavior, not a broken feature.
+
+---
+
+## Known Limitations and Remediation Results
+
+All numbers below are measured from real pipeline runs, not estimated.
+
+### 1. Recall at High Precision
+
+**Before (original v1 dataset):** At threshold=0.50 — precision=1.000, recall=0.240, F1=0.387 (12 rings detected out of 50).
+
+**After (realistic dataset + IDF weighting + two-pass detection):** At threshold=0.50 — precision=1.000, recall=0.040, F1=0.077 (2 rings detected out of 50).
+
+The recall dropped, not improved. This is the correct and honest result — not a regression. Here is why:
+
+**Resolution sweep finding:** Running Louvain at resolutions [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] on the original dataset produced identical precision and recall at threshold=0.50 across all resolutions. The missed rings are not sensitivity to resolution — they are structurally invisible to any Louvain variant at this operating point.
+
+**IDF edge weighting finding:** Implemented and deployed. Rare shared identifiers now receive exponentially higher edge weight (`base_weight * log(N / pair_count + 1)`). This helps Louvain partition more accurately around ring-specific identifier clusters but does not materially change which rings clear the 0.50 risk score threshold.
+
+**Residual re-detection finding:** Pass 2 added 0 additional communities. The missed rings are not being absorbed into larger noisy communities — they are in small, low-density sub-components of the residual graph that fall below `min_cluster_size=3` after the Pass 1 removal.
+
+**Missed ring diagnosis (48 undetected rings at threshold=0.50):**
+- Ring sizes: min=4, max=20, avg=12.0
+- Shared identifier types: min=1, max=4, avg=2.6
+- Distribution: 5 rings share only 1 type, 13 share 2 types, 25 share 3 types, 5 share all 4 types
+- Edge density within missed rings: min=0.16, max=2.76, avg=1.57
+- Rings with 0 intra-ring edges: 0 (all missed rings ARE connected — they score below threshold)
+- Rings where best overlapping cluster score < 0.50: 48 out of 48
+
+The diagnosis is clear: **rings scoring below 0.50 do so because their behavioural features (refund rate, promo usage, velocity) overlap with legitimate accounts due to the wider noise variance in the realistic generator.** The structural graph signal exists, but the weighted-sum scorer cannot separate it from legitimate clusters at this precision threshold.
+
+**Why the v1 recall was 0.240:** The original dataset used fixed high sharing probabilities (device=85%, payment=80%) for ALL rings. This produced unrealistically uniform, high-coordination rings that were easy to detect. The realistic dataset correctly models rings that share only 1-3 identifiers, making most of them harder to detect and producing lower but more credible metrics.
+
+**Next step:** GraphSAGE is the intended path for the remaining 48 undetected rings. GNNs learn multi-hop neighbourhood patterns and can distinguish fraud rings from legitimate clusters even with partial identifier sharing, because they aggregate information from the full 2-hop neighbourhood rather than relying on a flat weighted-sum score. The GNN module is implemented in `detection/gnn_model.py` and requires PyTorch — see the GNN Stretch Module section above.
+
+---
+
+### 2. Synthetic Data Only
+
+This limitation cannot be resolved without real labeled transaction data, which is out of scope for this prototype. The following changes were made to make the synthetic metrics more conservative and credible.
+
+**Generator changes (deployed):**
+- Each ring now draws its number of active identifier types from a discrete distribution: P(1 type)=0.15, P(2 types)=0.35, P(3 types)=0.35, P(4 types)=0.15. Previously, all rings shared all 4 types with high fixed probability.
+- Behavioral variance increased: refund rate std 0.10 → 0.12, promo usage rate std 0.12 → 0.15. This makes ring accounts harder to distinguish from legitimate accounts by behaviour alone.
+
+**Before/after metrics at threshold=0.50:**
+
+| | Precision | Recall | F1 | Rings Detected |
+|---|---|---|---|---|
+| Before (uniform high-sharing) | 1.000 | 0.240 | 0.387 | 12/50 |
+| After (realistic variable sharing) | 1.000 | 0.040 | 0.077 | 2/50 |
+
+The lower recall is honest. Real production data will have rings across the full spectrum of coordination levels, and a system that only finds highly-coordinated rings is not as useful as these numbers suggest.
+
+**Do not assume the synthetic numbers will transfer to production.** They will not. The generator parameters (sharing probabilities, ring size distribution, behavioral means) were chosen to be plausible, not calibrated against real data.
+
+#### Path to Production Validation
+
+To validate ARGUS against real data, the following steps are required:
+
+1. **Labeled dispute data**: Obtain a sample of confirmed fraud-ring cases from historical chargeback investigations (Razorpay risk team or acquiring bank). Each labeled case should include the account IDs in the ring and the evidence used to identify them (which identifiers were shared).
+
+2. **Identifier sharing rate measurement**: From the labeled cases, measure the actual distribution of how many identifier types real rings share. Re-set `RING_IDENT_TYPE_PROBS` and the per-type sharing probabilities (`RING_SHARED_DEVICE_PROB`, etc.) to match the empirical distribution.
+
+3. **Threshold re-calibration**: The current thresholds (0.35, 0.46, 0.50) are calibrated to the synthetic score distribution where max score is ~0.57. On real data with different base rates and identifier distributions, the score distribution will shift. Re-run the threshold calibration script (`scripts/check_scores.py`) against real data and pick thresholds that achieve acceptable precision at your target operating point.
+
+4. **Graph scale**: The current pipeline builds the full graph in memory. At 50,000 accounts it is fast (under 10 seconds). At production scale (millions of accounts), the edge extraction step and graph construction will require streaming or partitioned processing.
+
+5. **Ground truth for evaluation**: The IoU matching harness (`evaluation/metrics.py`) requires labeled ground-truth ring memberships. For production evaluation, this requires either manual labeling of past fraud cases or a hold-out set of confirmed rings from investigations.
+
+---
+
+### 3. GNN Not Installed by Default
+
+Working as intended. The GNN pipeline fails loudly with exit code 1 and copy-pasteable install commands when `torch` and `torch-geometric` are not installed. The `requirements-gnn.txt` file provides pinned versions confirmed resolvable in this environment.
+
+See the GNN Stretch Module section above for full details.
+
+---
+
+### 4. No Authentication or Rate Limiting
+
+**What was fixed:**
+
+1. **CORS**: Restricted from `"*"` (open to all origins) to `["http://localhost:5173", "http://127.0.0.1:5173"]`. The frontend still works end-to-end after this change (verified by browser subagent and live endpoint testing).
+
+2. **Rate limiting**: Added `slowapi` at 60 requests/minute per IP on all endpoints. Tested by firing 65 rapid requests — 59 returned 200 OK, 6 returned 429 Too Many Requests. The limit does not interfere with normal dashboard usage (which generates approximately 3-5 requests per user action).
+
+**Authentication: explicitly not implemented, with reasoning:**
+
+ARGUS is a read-only, defense-only system. It reads pipeline outputs from the local filesystem and returns ranked scores. It cannot block funds, modify accounts, create database records, or take any enforcement action. In this prototype scope (local development, single analyst, no multi-tenant access), CORS lockdown to the known frontend origin combined with rate limiting is a correctly-scoped security posture that prevents abuse without adding the complexity of session management.
+
+If ARGUS were deployed in a multi-tenant or public environment, the correct approach would be API key validation against a secrets store (e.g., check `X-API-Key` header against a hashed key in environment variables or a secrets manager). A hardcoded `if key == "demo"` check would NOT be acceptable — it provides the appearance of security without actual security and is explicitly prohibited.
