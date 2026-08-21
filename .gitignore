@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+*.so
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Generated outputs (data + results)
+outputs/accounts.csv
+outputs/transactions.csv
+outputs/edges_raw.csv
+outputs/graph.gpickle
+outputs/baseline_results.json
+outputs/gnn_results.json
+outputs/gnn_model.pt
+outputs/clusters/
+
+# Keep the metrics outputs for reproducibility
+!outputs/metrics_report.json
+!outputs/fp_cost_table.csv
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Streamlit
+.streamlit/

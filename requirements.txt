@@ -1,0 +1,16 @@
+networkx
+python-louvain
+pandas
+numpy
+scikit-learn
+pyvis
+streamlit
+matplotlib
+seaborn
+fastapi
+uvicorn[standard]
+pytest
+
+# GNN stretch goal
+# torch
+# torch-geometric
