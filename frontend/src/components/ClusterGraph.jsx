@@ -6,7 +6,7 @@ const styleSheet = [
     selector: 'node[type = "account"]',
     style: {
       'background-color': '#FCFBF8',
-      'border-color': '#4E9A84',
+      'border-color': '#2E6E5B',
       'border-width': 2.5,
       'label': 'data(label)',
       'color': '#173046',
@@ -66,7 +66,11 @@ export default function ClusterGraph({ elements, communityId, nodeCount, edgeCou
   }, [elements]);
 
   return (
-    <div className="graph-container">
+    <div
+      className="graph-container"
+      role="region"
+      aria-label={`Interactive network graph specimen for community #${communityId} with ${nodeCount || 0} account nodes and ${edgeCount || 0} evidence edges`}
+    >
       <CytoscapeComponent
         elements={elements}
         style={{ width: '100%', height: '100%' }}
@@ -78,7 +82,7 @@ export default function ClusterGraph({ elements, communityId, nodeCount, edgeCou
 
       <div className="graph-legend">
         <div className="legend-item">
-          <span className="legend-swatch" style={{ background: '#FCFBF8', border: '2px solid #4E9A84' }}></span>
+          <span className="legend-swatch" style={{ background: '#FCFBF8', border: '2px solid #2E6E5B' }}></span>
           <span>Account Node</span>
         </div>
         <div className="legend-item">

@@ -3,8 +3,10 @@ import React from 'react';
 export default function RankedCommunities({ clusters, selectedId, onSelectCluster, loading }) {
   if (loading) {
     return (
-      <div className="spinner">
-        <div className="spinner-ring"></div>
+      <div className="community-list" aria-busy="true" aria-label="Loading ranked communities">
+        {[1, 2, 3, 4, 5].map((i) => (
+          <div key={i} className="skeleton-pulse skeleton-row"></div>
+        ))}
       </div>
     );
   }
@@ -34,16 +36,29 @@ export default function RankedCommunities({ clusters, selectedId, onSelectCluste
   };
 
   return (
-    <div className="community-list">
+    <div className="community-list" role="listbox" aria-label="Ranked fraud risk communities">
       {clusters.map((c, idx) => {
         const isSelected = c.community_id === selectedId;
         const tier = c.risk_tier || 'low';
+        const edgeTypes = c.top_edge_types || [];
+        const displayedChips = edgeTypes.slice(0, 2);
+        const remainingCount = edgeTypes.length - 2;
 
         return (
           <div
             key={c.community_id}
             className={`community-row ${isSelected ? 'selected' : ''}`}
             onClick={() => onSelectCluster(c.community_id)}
+            role="option"
+            tabIndex={0}
+            aria-selected={isSelected}
+            aria-label={`Community ${c.community_id}, Risk Score ${c.risk_score.toFixed(2)}, ${tier} risk, ${c.size} accounts`}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelectCluster(c.community_id);
+              }
+            }}
           >
             <div className="row-rank">#{idx + 1}</div>
 
@@ -53,7 +68,7 @@ export default function RankedCommunities({ clusters, selectedId, onSelectCluste
                 {c.size} accounts • Density: {(c.density || 0).toFixed(3)}
               </div>
               <div className="row-evidence">
-                {(c.top_edge_types || []).map((t) => {
+                {displayedChips.map((t) => {
                   const meta = formatEdgeType(t);
                   return (
                     <span key={t} className={`edge-type-chip ${meta.class}`}>
@@ -61,6 +76,11 @@ export default function RankedCommunities({ clusters, selectedId, onSelectCluste
                     </span>
                   );
                 })}
+                {remainingCount > 0 && (
+                  <span className="chip-more">
+                    +{remainingCount} {remainingCount === 1 ? 'type' : 'types'}
+                  </span>
+                )}
               </div>
             </div>
 

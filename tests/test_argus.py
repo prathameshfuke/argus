@@ -165,6 +165,74 @@ class TestGraphBuilder:
         assert loaded_G.number_of_nodes() == 4
         assert loaded_G.number_of_edges() == 2
 
+    def test_evidentiary_pruning_drops_single_weak_edges(self, tmp_path):
+        """
+        Verify that when FILTER_SINGLE_WEAK_EDGES is enabled, isolated single shared_ip
+        and single shared_address edges are dropped, while single device/payment are kept.
+        """
+        accounts_df = pd.DataFrame([
+            {"account_id": 0, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": False, "ring_id": pd.NA},
+            {"account_id": 1, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": False, "ring_id": pd.NA},
+            {"account_id": 2, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": False, "ring_id": pd.NA},
+            {"account_id": 3, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": False, "ring_id": pd.NA},
+            {"account_id": 4, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": False, "ring_id": pd.NA},
+        ])
+
+        edges_df = pd.DataFrame([
+            {"account_a": 0, "account_b": 1, "edge_type": "shared_ip", "identifier_value": 101},       # single weak -> pruned
+            {"account_a": 1, "account_b": 2, "edge_type": "shared_address", "identifier_value": 102},  # single weak -> pruned
+            {"account_a": 2, "account_b": 3, "edge_type": "shared_device", "identifier_value": 103},   # single strong -> kept
+            {"account_a": 3, "account_b": 4, "edge_type": "shared_payment", "identifier_value": 104},  # single strong -> kept
+        ])
+
+        acc_csv = tmp_path / "acc.csv"
+        edges_csv = tmp_path / "edges.csv"
+        graph_out = tmp_path / "g.gpickle"
+        accounts_df.to_csv(acc_csv, index=False)
+        edges_df.to_csv(edges_csv, index=False)
+
+        G = build_graph(accounts_csv=acc_csv, edges_csv=edges_csv, output_path=graph_out)
+        assert not G.has_edge(0, 1), "Single shared_ip edge should be pruned"
+        assert not G.has_edge(1, 2), "Single shared_address edge should be pruned"
+        assert G.has_edge(2, 3), "Single shared_device edge should be preserved"
+        assert G.has_edge(3, 4), "Single shared_payment edge should be preserved"
+        assert G.number_of_edges() == 2
+
+    def test_multi_identifier_boost_scaling(self, tmp_path):
+        """
+        Verify that edges sharing multiple identifier types receive an exponential boost factor.
+        """
+        accounts_df = pd.DataFrame([
+            {"account_id": 0, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": True, "ring_id": 1},
+            {"account_id": 1, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": True, "ring_id": 1},
+            {"account_id": 2, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": True, "ring_id": 1},
+            {"account_id": 3, "account_age_days": 100, "transaction_velocity": 2.0, "avg_order_value": 500.0, "refund_rate": 0.0, "promo_usage_rate": 0.0, "is_fraud_ring": True, "ring_id": 1},
+        ])
+
+        # (0,1) shares device + ip (2 types) -> boost 1.5^1 = 1.5
+        # (2,3) shares device + ip + payment (3 types) -> boost 1.5^2 = 2.25
+        edges_df = pd.DataFrame([
+            {"account_a": 0, "account_b": 1, "edge_type": "shared_device", "identifier_value": 201},
+            {"account_a": 0, "account_b": 1, "edge_type": "shared_ip", "identifier_value": 202},
+            {"account_a": 2, "account_b": 3, "edge_type": "shared_device", "identifier_value": 203},
+            {"account_a": 2, "account_b": 3, "edge_type": "shared_ip", "identifier_value": 204},
+            {"account_a": 2, "account_b": 3, "edge_type": "shared_payment", "identifier_value": 205},
+        ])
+
+        acc_csv = tmp_path / "acc.csv"
+        edges_csv = tmp_path / "edges.csv"
+        graph_out = tmp_path / "g.gpickle"
+        accounts_df.to_csv(acc_csv, index=False)
+        edges_df.to_csv(edges_csv, index=False)
+
+        G = build_graph(accounts_csv=acc_csv, edges_csv=edges_csv, output_path=graph_out)
+        assert G.has_edge(0, 1)
+        assert G.has_edge(2, 3)
+        assert len(G[0][1]["edge_types"]) == 2
+        assert len(G[2][3]["edge_types"]) == 3
+        # Weight on 3-type link should be significantly higher than 2-type link
+        assert G[2][3]["weight"] > G[0][1]["weight"]
+
 
 # ---------------------------------------------------------------------------
 # Tests: Risk Scorer
