@@ -32,7 +32,7 @@ import config as cfg
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger(__name__)
 
-STAGE_ORDER = ["data", "graph", "baseline", "evaluate", "visualize", "gnn"]
+STAGE_ORDER = ["data", "graph", "baseline", "evaluate", "visualize"]
 
 
 def _should_run(stage: str, force: bool) -> bool:
@@ -43,7 +43,6 @@ def _should_run(stage: str, force: bool) -> bool:
         "baseline": cfg.BASELINE_RESULTS_JSON,
         "evaluate": cfg.METRICS_REPORT_JSON,
         "visualize": cfg.CLUSTER_VIZ_DIR,
-        "gnn": cfg.GNN_RESULTS_JSON,
     }
     marker = output_markers.get(stage)
     if marker is None:
@@ -73,8 +72,8 @@ def run_baseline():
     log.info("=" * 60)
     log.info("STAGE: Louvain Baseline Detection")
     log.info("=" * 60)
-    from detection.baseline import run_baseline as _run
-    _run()
+    from detection.baseline import run_baseline
+    run_baseline()
 
 
 def run_evaluate():
@@ -93,21 +92,12 @@ def run_visualize():
     render_top_clusters()
 
 
-def run_gnn():
-    log.info("=" * 60)
-    log.info("STAGE: GNN (GraphSAGE)")
-    log.info("=" * 60)
-    from detection.gnn_model import run_gnn_pipeline
-    run_gnn_pipeline()
-
-
 STAGE_RUNNERS = {
     "data": run_data,
     "graph": run_graph,
     "baseline": run_baseline,
     "evaluate": run_evaluate,
     "visualize": run_visualize,
-    "gnn": run_gnn,
 }
 
 

@@ -84,14 +84,16 @@ RING_IDENT_TYPE_PROBS = [0.15, 0.35, 0.35, 0.15]
 
 # Graph construction edge weights
 EDGE_WEIGHTS = {
-    "shared_device": 1.0,
-    "shared_payment": 0.9,
-    "shared_ip": 0.7,
-    "shared_address": 0.5,
+    "shared_device": 1.5,
+    "shared_payment": 1.5,
+    "shared_ip": 0.6,
+    "shared_address": 0.4,
 }
 
 MIN_SHARED_TO_EDGE = 1
 USE_IDF_EDGE_WEIGHTS = True
+FILTER_SINGLE_WEAK_EDGES = True
+MULTI_IDENTIFIER_BOOST = 1.5
 
 # Residual re-detection pass
 RUN_RESIDUAL_REDETECTION = True

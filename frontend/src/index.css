@@ -15,9 +15,9 @@
   --vermilion:       #BC493D;
   --vermilion-15:    #BC493D26;
   --vermilion-08:    #BC493D14;
-  --teal:            #4E9A84;
-  --teal-15:         #4E9A8426;
-  --teal-08:         #4E9A8414;
+  --teal:            #2E6E5B;
+  --teal-15:         #2E6E5B26;
+  --teal-08:         #2E6E5B14;
   --paper:           #F7F5F0;
   --card-paper:      #FCFBF8;
   --ledger-rule:     #E1DDD4;
@@ -903,6 +903,41 @@ input, select { font-family: inherit; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ---- Skeleton loading -------------------------------------------------- */
+.skeleton-pulse {
+  background: linear-gradient(90deg, #edeae3 25%, #f5f3ee 50%, #edeae3 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.5s infinite;
+  border-radius: var(--radius-sm);
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.skeleton-row {
+  height: 64px;
+  margin-bottom: var(--sp-2);
+  border-radius: var(--radius-sm);
+}
+
+.skeleton-graph {
+  height: 280px;
+  width: 100%;
+  border-radius: var(--radius-sm);
+}
+
+.chip-more {
+  background: var(--ink-navy-10);
+  color: var(--ink-60);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
 /* ---- Error banner ------------------------------------------------------ */
 .error-banner {
   background: var(--vermilion-08);
@@ -912,6 +947,13 @@ input, select { font-family: inherit; }
   font-size: 13px;
   color: var(--vermilion);
   font-family: var(--font-mono);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.error-banner strong {
+  font-family: var(--font-ui);
+  font-size: 14px;
 }
 
 /* ---- Responsive -------------------------------------------------------- */

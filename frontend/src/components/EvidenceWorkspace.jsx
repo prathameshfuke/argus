@@ -4,9 +4,40 @@ import ClusterGraph from './ClusterGraph';
 export default function EvidenceWorkspace({ detail, graphData, loading }) {
   if (loading) {
     return (
-      <div className="evidence-panel">
-        <div className="spinner">
-          <div className="spinner-ring"></div>
+      <div className="evidence-workspace" aria-busy="true" aria-label="Loading cluster evidence dossier">
+        <div className="evidence-panel">
+          <div className="evidence-panel-header">
+            <div>
+              <div className="skeleton-pulse" style={{ width: '120px', height: '12px', marginBottom: '8px' }}></div>
+              <div className="skeleton-pulse" style={{ width: '180px', height: '24px' }}></div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div className="skeleton-pulse" style={{ width: '60px', height: '32px', marginBottom: '4px', marginLeft: 'auto' }}></div>
+              <div className="skeleton-pulse" style={{ width: '80px', height: '12px', marginLeft: 'auto' }}></div>
+            </div>
+          </div>
+        </div>
+
+        <div className="evidence-panel">
+          <div className="evidence-panel-header">
+            <div className="skeleton-pulse" style={{ width: '200px', height: '12px' }}></div>
+          </div>
+          <div className="evidence-panel-body" style={{ padding: 0 }}>
+            <div className="skeleton-pulse skeleton-graph"></div>
+          </div>
+        </div>
+
+        <div className="evidence-panel">
+          <div className="evidence-panel-header">
+            <div className="skeleton-pulse" style={{ width: '220px', height: '12px' }}></div>
+          </div>
+          <div className="evidence-panel-body">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="skeleton-pulse" style={{ height: '28px', width: '100%' }}></div>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     );

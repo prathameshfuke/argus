@@ -143,27 +143,46 @@ def build_graph(
             ring_id=None if pd.isna(row["ring_id"]) else int(row["ring_id"]),
         )
 
-    # Add edges — accumulate weights for multi-identifier links
-    log.info("Adding %d raw edge records (IDF weighting=%s) ...", len(edges), use_idf)
+    # Add edges — accumulate weights for multi-identifier links with evidentiary filtering and boosting
+    filter_single_weak = getattr(cfg, "FILTER_SINGLE_WEAK_EDGES", False)
+    multi_boost = getattr(cfg, "MULTI_IDENTIFIER_BOOST", 1.0)
+    log.info(
+        "Adding %d raw edge records (IDF weighting=%s, filter_single_weak=%s, multi_boost=%.2f) ...",
+        len(edges),
+        use_idf,
+        filter_single_weak,
+        multi_boost,
+    )
+
+    pair_edges: dict[tuple[int, int], list[tuple[str, int]]] = {}
     for _, row in edges.iterrows():
         a = int(row["account_a"])
         b = int(row["account_b"])
-        etype = str(row["edge_type"])
-        base_weight = cfg.EDGE_WEIGHTS.get(etype, 0.5)
+        if a > b:
+            a, b = b, a
+        pair_edges.setdefault((a, b), []).append((str(row["edge_type"]), int(row["identifier_value"])))
 
-        if use_idf:
-            idf = idf_multipliers.get((etype, int(row["identifier_value"])), 1.0)
-            weight_increment = base_weight * idf
-        else:
-            weight_increment = base_weight
+    for (a, b), etype_list in pair_edges.items():
+        distinct_types = list(set(e[0] for e in etype_list))
 
-        if G.has_edge(a, b):
-            G[a][b]["weight"] += weight_increment
-            existing_types = G[a][b]["edge_types"]
-            if etype not in existing_types:
-                existing_types.append(etype)
-        else:
-            G.add_edge(a, b, weight=weight_increment, edge_types=[etype])
+        # Evidentiary gating: prune singleton links supported solely by a single weak identifier (IP or address alone)
+        if filter_single_weak and len(distinct_types) == 1 and distinct_types[0] in ("shared_address", "shared_ip"):
+            continue
+
+        total_weight = 0.0
+        for etype, val in etype_list:
+            base_weight = cfg.EDGE_WEIGHTS.get(etype, 0.5)
+            if use_idf:
+                idf = idf_multipliers.get((etype, val), 1.0)
+                total_weight += base_weight * idf
+            else:
+                total_weight += base_weight
+
+        # Multi-identifier confirmation boost
+        if multi_boost > 1.0 and len(distinct_types) >= 2:
+            total_weight *= (multi_boost ** (len(distinct_types) - 1))
+
+        G.add_edge(a, b, weight=total_weight, edge_types=distinct_types)
 
     # Attach summary stats as graph-level metadata
     G.graph["num_nodes"] = G.number_of_nodes()

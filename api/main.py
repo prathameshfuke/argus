@@ -113,7 +113,13 @@ app.add_middleware(
 )
 
 
-# Data loaders
+# Data loaders (mtime-aware cached loaders for ultra-low latency under concurrency)
+
+@lru_cache(maxsize=1)
+def _load_clusters_from_path(path_str: str, mtime: float) -> list[dict]:
+    with open(path_str) as f:
+        return json.load(f)
+
 
 def _load_clusters() -> list[dict]:
     path = cfg.BASELINE_RESULTS_JSON
@@ -122,7 +128,12 @@ def _load_clusters() -> list[dict]:
             status_code=503,
             detail=f"Baseline cluster results not found at '{path}'. Run 'python run_pipeline.py' first.",
         )
-    with open(path) as f:
+    return _load_clusters_from_path(str(path), path.stat().st_mtime)
+
+
+@lru_cache(maxsize=1)
+def _load_metrics_from_path(path_str: str, mtime: float) -> dict:
+    with open(path_str) as f:
         return json.load(f)
 
 
@@ -133,8 +144,7 @@ def _load_metrics() -> dict:
             status_code=503,
             detail=f"Metrics report not found at '{path}'. Run 'python run_pipeline.py' first.",
         )
-    with open(path) as f:
-        return json.load(f)
+    return _load_metrics_from_path(str(path), path.stat().st_mtime)
 
 
 def _load_fp_cost() -> list[dict]:
@@ -149,8 +159,20 @@ def _load_fp_cost() -> list[dict]:
         return list(csv.DictReader(f))
 
 
+@lru_cache(maxsize=1)
+def _cluster_index_cached(path_str: str, mtime: float) -> dict[int, dict]:
+    clusters = _load_clusters_from_path(path_str, mtime)
+    return {c["community_id"]: c for c in clusters}
+
+
 def _cluster_index() -> dict[int, dict]:
-    return {c["community_id"]: c for c in _load_clusters()}
+    path = cfg.BASELINE_RESULTS_JSON
+    if not path.exists():
+        raise HTTPException(
+            status_code=503,
+            detail=f"Baseline cluster results not found at '{path}'. Run 'python run_pipeline.py' first.",
+        )
+    return _cluster_index_cached(str(path), path.stat().st_mtime)
 
 
 # Graph element and summary builders

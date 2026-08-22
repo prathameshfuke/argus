@@ -68,9 +68,9 @@ $$S = 0.30 \cdot D_{\text{graph}} + 0.25 \cdot R_{\text{refund}} + 0.20 \cdot P_
 ARGUS evaluates predicted communities against ground-truth rings using Intersection-over-Union (IoU) set matching at an overlap threshold of $\text{IoU} \ge 0.50$. 
 
 Each flagged legitimate account incurs an operational manual review cost of $25.00 USD. The system models the trade-off across three calibrated operating points:
-- **0.50 Balanced Triage**: 100% precision, zero false-positive review waste.
-- **0.46 Moderate Triage**: 50% precision, targeted ring capture with low review overhead.
-- **0.35 Broader Review**: High-recall forensic audit capturing broad candidate rings.
+- **0.50 Balanced Triage**: 93.9% precision, 62.0% recall (31 true positive rings caught, $1,325.00 total review expense).
+- **0.46 Moderate Triage**: 81.4% precision, 70.0% recall (35 true positive rings caught, $2,175.00 total review expense).
+- **0.35 Broader Review**: 8.5% precision, 88.0% recall (44 true positive rings caught, forensic queue).
 
 ---
 
@@ -435,27 +435,36 @@ Ring-level precision, recall, and F1 at evaluated operating points.
 {
   "dataset": "outputs/baseline_results.json",
   "model": "baseline",
-  "total_predicted_clusters": 3679,
+  "total_predicted_clusters": 2361,
   "total_ground_truth_rings": 50,
   "iou_threshold": 0.5,
   "thresholds": {
     "0.35": {
-      "num_flagged_clusters": 231,
-      "precision": 0.0216,
-      "recall": 0.1,
-      "f1": 0.0356,
-      "true_positives": 5,
-      "false_positives": 226,
-      "false_negatives": 45
+      "num_flagged_clusters": 519,
+      "precision": 0.0848,
+      "recall": 0.8800,
+      "f1": 0.1547,
+      "true_positives": 44,
+      "false_positives": 475,
+      "false_negatives": 6
+    },
+    "0.46": {
+      "num_flagged_clusters": 43,
+      "precision": 0.8140,
+      "recall": 0.7000,
+      "f1": 0.7527,
+      "true_positives": 35,
+      "false_positives": 8,
+      "false_negatives": 15
     },
     "0.50": {
-      "num_flagged_clusters": 2,
-      "precision": 1.0,
-      "recall": 0.04,
-      "f1": 0.0769,
-      "true_positives": 2,
-      "false_positives": 0,
-      "false_negatives": 48
+      "num_flagged_clusters": 33,
+      "precision": 0.9394,
+      "recall": 0.6200,
+      "f1": 0.7470,
+      "true_positives": 31,
+      "false_positives": 2,
+      "false_negatives": 19
     }
   }
 }
@@ -469,27 +478,39 @@ Three-tier operational review cost table based on $25.00 USD manual review expen
 [
   {
     "threshold": "0.35",
-    "flagged_clusters": "231",
-    "precision": "0.0216",
-    "recall": "0.1000",
-    "f1": "0.0356",
-    "true_positives": "5",
-    "false_positives": "226",
-    "false_negatives": "45",
-    "legitimate_accounts_flagged": "719",
-    "estimated_fp_cost_usd": "17975.0"
+    "flagged_clusters": "519",
+    "precision": "0.0848",
+    "recall": "0.8800",
+    "f1": "0.1547",
+    "true_positives": "44",
+    "false_positives": "475",
+    "false_negatives": "6",
+    "legitimate_accounts_flagged": "1562",
+    "estimated_fp_cost_usd": "39050.0"
+  },
+  {
+    "threshold": "0.46",
+    "flagged_clusters": "43",
+    "precision": "0.8140",
+    "recall": "0.7000",
+    "f1": "0.7527",
+    "true_positives": "35",
+    "false_positives": "8",
+    "false_negatives": "15",
+    "legitimate_accounts_flagged": "87",
+    "estimated_fp_cost_usd": "2175.0"
   },
   {
     "threshold": "0.50",
-    "flagged_clusters": "2",
-    "precision": "1.0000",
-    "recall": "0.0400",
-    "f1": "0.0769",
-    "true_positives": "2",
-    "false_positives": "0",
-    "false_negatives": "48",
-    "legitimate_accounts_flagged": "3",
-    "estimated_fp_cost_usd": "75.0"
+    "flagged_clusters": "33",
+    "precision": "0.9394",
+    "recall": "0.6200",
+    "f1": "0.7470",
+    "true_positives": "31",
+    "false_positives": "2",
+    "false_negatives": "19",
+    "legitimate_accounts_flagged": "53",
+    "estimated_fp_cost_usd": "1325.0"
   }
 ]
 ```
@@ -506,7 +527,7 @@ Statistical population summary for current graph and transaction artifacts.
   "total_rings": 50,
   "total_transactions": 2508209,
   "total_edges": 39269,
-  "total_communities": 3679,
+  "total_communities": 2361,
   "dataset_label": "Synthetic (injected fraud rings)"
 }
 ```
@@ -534,6 +555,6 @@ The test suite validates:
 ## Known Limitations
 
 1. **Synthetic Data Calibration**: The baseline heuristic scorer is calibrated against synthetic populations where fraud rings exhibit higher refund rates and identifier sharing. When applying to live production traffic, threshold sweeps (`scripts/check_scores.py`) must be re-run against historical labeled chargebacks.
-2. **Louvain Resolution Sensitivity**: The Louvain resolution parameter ($\gamma = 1.00$) balances community granularity. Extremely dense super-rings spanning hundreds of accounts may require smaller resolution values ($\gamma \le 0.75$) to avoid over-partitioning.
+2. **Evidentiary Edge Pruning & Precision Tradeoff**: Strategy C2 implements evidentiary pruning on single weak identifiers (isolated address/IP links) and multi-identifier exponential weighting ($1.5^{|T|-1}$), achieving **62.0% recall and 93.9% precision** at threshold 0.50 (31 true positive rings caught, only $1,325.00 review expense). Extremely loose rings sharing only a single weak identifier are intentionally pruned to prevent giant component over-merging.
 3. **Defense-Only Scope**: ARGUS intentionally does not implement automated fund freezes or merchant de-platforming hooks. It is architected specifically as an explainable triage interface for human risk analysts.
 4. **Optional GNN Module**: The GraphSAGE model (`detection/gnn_model.py`) is an experimental extension requiring PyTorch and PyTorch Geometric (`requirements-gnn.txt`). It is not active in the default production deployment.

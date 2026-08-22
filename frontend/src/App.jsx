@@ -40,11 +40,21 @@ export default function App() {
       .catch((err) => setError(`Config API Error: ${err.message}`));
   }, []);
 
-  // Fetch clusters when threshold changes
+  const [debouncedThreshold, setDebouncedThreshold] = useState(0.50);
+
+  // Debounce slider updates by 150ms to prevent network flooding while maintaining instant UI feedback
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedThreshold(threshold);
+    }, 150);
+    return () => clearTimeout(handler);
+  }, [threshold]);
+
+  // Fetch clusters when debounced threshold changes
   useEffect(() => {
     setLoadingClusters(true);
     setError(null);
-    api.clusters({ threshold, limit: 100 })
+    api.clusters({ threshold: debouncedThreshold, limit: 100 })
       .then((data) => {
         setClusters(data.clusters || []);
         if (data.clusters && data.clusters.length > 0) {
@@ -61,7 +71,7 @@ export default function App() {
         setError(`Clusters API Error: ${err.message}`);
       })
       .finally(() => setLoadingClusters(false));
-  }, [threshold]);
+  }, [debouncedThreshold]);
 
   // Fetch cluster detail and Cytoscape graph when selectedClusterId changes
   useEffect(() => {
@@ -101,8 +111,13 @@ export default function App() {
 
         <div className="content-area">
           {error && (
-            <div className="error-banner">
-              [API ERROR] {error}
+            <div className="error-banner" role="alert">
+              <strong>⚠️ System / API Notification</strong>
+              <span>
+                {error.includes('503') || error.includes('not found')
+                  ? `Backend artifacts not generated. Run 'python run_pipeline.py' in your terminal to initialize detection outputs.`
+                  : error}
+              </span>
             </div>
           )}
 
