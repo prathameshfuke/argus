@@ -1629,6 +1629,7 @@ input, select { font-family: inherit; }
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+
 }
 
 /* ---- Responsive -------------------------------------------------------- */
