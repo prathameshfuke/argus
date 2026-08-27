@@ -34,11 +34,11 @@ HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8000"))
 
 # Allowed CORS origins
-_raw_origins = os.getenv("ALLOWED_ORIGINS", "")
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 ALLOWED_ORIGINS = (
     [o.strip() for o in _raw_origins.split(",") if o.strip()]
-    if _raw_origins
-    else ["http://localhost:5173", "http://127.0.0.1:5173"]
+    if _raw_origins and _raw_origins != "*"
+    else ["*"]
 )
 
 # Rate limiting

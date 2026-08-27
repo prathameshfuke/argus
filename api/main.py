@@ -108,7 +108,8 @@ logger.info("Configured CORS allowed origins: %s", cfg.ALLOWED_ORIGINS)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cfg.ALLOWED_ORIGINS,
-    allow_methods=["GET"],
+    allow_credentials=True if cfg.ALLOWED_ORIGINS != ["*"] else False,
+    allow_methods=["*"],
     allow_headers=["*"],
 )
 
@@ -285,6 +286,142 @@ def get_clusters(
     return {"total": len(filtered), "threshold": threshold, "clusters": filtered[:limit]}
 
 
+@lru_cache(maxsize=1)
+def _load_accounts_map_cached(path_str: str, mtime: float) -> dict[int, dict]:
+    import pandas as pd
+    df = pd.read_csv(path_str)
+    df = df.where(pd.notnull(df), None)
+    records = df.to_dict(orient="records")
+    return {int(r["account_id"]): r for r in records}
+
+
+def _accounts_map() -> dict[int, dict]:
+    path = cfg.ACCOUNTS_CSV
+    if not path.exists():
+        return {}
+    return _load_accounts_map_cached(str(path), path.stat().st_mtime)
+
+
+def _enrich_cluster(cluster: dict) -> dict:
+    """Enrich cluster with member profiles and rich evidence details."""
+    acc_map = _accounts_map()
+    members = cluster.get("members", [])
+    
+    # 1. Member details map
+    member_details = {}
+    for m in members:
+        acc = acc_map.get(int(m))
+        if acc:
+            member_details[m] = {
+                "account_id": int(acc["account_id"]),
+                "account_age_days": int(acc.get("account_age_days", 0)),
+                "transaction_velocity": round(float(acc.get("transaction_velocity", 0)), 3),
+                "avg_order_value": round(float(acc.get("avg_order_value", 0)), 2),
+                "refund_rate": round(float(acc.get("refund_rate", 0)), 4),
+                "promo_usage_rate": round(float(acc.get("promo_usage_rate", 0)), 4),
+                "device_id": acc.get("device_id"),
+                "ip_id": acc.get("ip_id"),
+                "address_id": acc.get("address_id"),
+                "payment_id": acc.get("payment_id"),
+                "is_fraud_ring": bool(acc.get("is_fraud_ring", False)),
+                "ring_id": acc.get("ring_id"),
+            }
+        else:
+            member_details[m] = {
+                "account_id": int(m),
+                "account_age_days": 0,
+                "transaction_velocity": 0,
+                "avg_order_value": 0,
+                "refund_rate": 0,
+                "promo_usage_rate": 0,
+            }
+
+    # 2. Enriched evidence list
+    enriched_evidence = []
+    for ev in cluster.get("evidence", []):
+        a_id = ev["account_a"]
+        b_id = ev["account_b"]
+        acc_a = member_details.get(a_id, {})
+        acc_b = member_details.get(b_id, {})
+        
+        shared_idents = ev.get("shared_identifiers", [])
+        ident_details = []
+        for ident in shared_idents:
+            if ident == "shared_device":
+                val = acc_a.get("device_id")
+                ident_details.append({
+                    "type": "shared_device",
+                    "label": "DEVICE FINGERPRINT",
+                    "category": "device",
+                    "raw_value": val,
+                    "display_value": f"DEV-FPR-{int(val):06d}" if val is not None else "DEV-UNKNOWN",
+                    "confidence": "High (Deterministic hardware collision)",
+                    "weight": cfg.EDGE_WEIGHTS.get("shared_device", 1.5),
+                })
+            elif ident == "shared_payment":
+                val = acc_a.get("payment_id")
+                ident_details.append({
+                    "type": "shared_payment",
+                    "label": "PAYMENT INSTRUMENT",
+                    "category": "payment",
+                    "raw_value": val,
+                    "display_value": f"PMT-INST-{int(val):06d}" if val is not None else "PMT-UNKNOWN",
+                    "confidence": "High (Shared financial instrument token)",
+                    "weight": cfg.EDGE_WEIGHTS.get("shared_payment", 1.5),
+                })
+            elif ident == "shared_ip":
+                val = acc_a.get("ip_id")
+                ident_details.append({
+                    "type": "shared_ip",
+                    "label": "IP SUBNET / NETWORK",
+                    "category": "ip",
+                    "raw_value": val,
+                    "display_value": f"IP-NET-{int(val):06d}" if val is not None else "IP-UNKNOWN",
+                    "confidence": "Medium (Co-located network subnet)",
+                    "weight": cfg.EDGE_WEIGHTS.get("shared_ip", 0.6),
+                })
+            elif ident == "shared_address":
+                val = acc_a.get("address_id")
+                ident_details.append({
+                    "type": "shared_address",
+                    "label": "SHIPPING / BILLING ADDRESS",
+                    "category": "address",
+                    "raw_value": val,
+                    "display_value": f"ADDR-LOC-{int(val):06d}" if val is not None else "ADDR-UNKNOWN",
+                    "confidence": "Medium (Identical delivery destination)",
+                    "weight": cfg.EDGE_WEIGHTS.get("shared_address", 0.4),
+                })
+
+        risk_flags = []
+        if acc_a.get("account_age_days", 999) < 90 and acc_b.get("account_age_days", 999) < 90:
+            risk_flags.append(f"Synchronized Account Genesis (A: {acc_a.get('account_age_days')}d, B: {acc_b.get('account_age_days')}d)")
+        if acc_a.get("refund_rate", 0) > 0.20 or acc_b.get("refund_rate", 0) > 0.20:
+            avg_ref = ((acc_a.get('refund_rate', 0) + acc_b.get('refund_rate', 0)) / 2 * 100)
+            risk_flags.append(f"Elevated Refund Velocity (Avg: {avg_ref:.1f}%)")
+        if acc_a.get("promo_usage_rate", 0) > 0.40 or acc_b.get("promo_usage_rate", 0) > 0.40:
+            avg_prm = ((acc_a.get('promo_usage_rate', 0) + acc_b.get('promo_usage_rate', 0)) / 2 * 100)
+            risk_flags.append(f"Promo Exploitation Pattern (Avg: {avg_prm:.1f}%)")
+        if len(shared_idents) >= 2:
+            risk_flags.append(f"Multi-Channel Collision ({len(shared_idents)} distinct identifier types)")
+        if ev.get("combined_weight", 0) >= 10.0:
+            risk_flags.append(f"Extreme Evidentiary Link Weight ({ev.get('combined_weight', 0):.1f})")
+
+        enriched_evidence.append({
+            **ev,
+            "identifier_details": ident_details,
+            "account_a_profile": acc_a,
+            "account_b_profile": acc_b,
+            "risk_flags": risk_flags,
+        })
+
+    return {
+        **cluster,
+        "risk_tier": _risk_tier(cluster["risk_score"]),
+        "member_details": member_details,
+        "evidence": enriched_evidence,
+    }
+
+
 @app.get("/clusters/{community_id}")
 @limiter.limit(cfg.RATE_LIMIT_DEFAULT)
 def get_cluster_detail(request: Request, community_id: int):
@@ -293,7 +430,7 @@ def get_cluster_detail(request: Request, community_id: int):
     cluster = idx.get(community_id)
     if cluster is None:
         raise HTTPException(status_code=404, detail=f"Cluster {community_id} not found.")
-    return {**cluster, "risk_tier": _risk_tier(cluster["risk_score"])}
+    return _enrich_cluster(cluster)
 
 
 @app.get("/clusters/{community_id}/graph")

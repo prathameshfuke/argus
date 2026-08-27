@@ -123,7 +123,7 @@ export default function App() {
 
           {activeTab === 'triage' && (
             <>
-              <IntroField />
+              <IntroField datasetStats={datasetStats} />
 
               <MetricsLedger
                 currentMetrics={currentMetrics}
@@ -139,6 +139,8 @@ export default function App() {
                     threshold={threshold}
                     setThreshold={setThreshold}
                     config={config}
+                    currentMetrics={currentMetrics}
+                    totalClusters={clusters.length}
                   />
 
                   <div className="section-header">
