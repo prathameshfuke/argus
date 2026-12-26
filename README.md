@@ -2,6 +2,8 @@
 
 Explainable collusion-ring detection and triage desk for merchant risk teams.
 
+**Website:** [argus-ten-topaz.vercel.app](https://argus-ten-topaz.vercel.app)
+
 [![Tests](https://img.shields.io/badge/tests-28%20passed-success)](tests/test_argus.py)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)](requirements.txt)
 [![FastAPI](https://img.shields.io/badge/backend-FastAPI-teal)](api/main.py)
